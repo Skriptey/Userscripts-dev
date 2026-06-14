@@ -58,6 +58,35 @@ structure, install URLs, conventions, the build/CI flow, or behaviour, the
 matching docs update lands in the same session. Don't treat documentation as
 out of scope or "later."
 
+## ⭐ Standing task — annotate every userscript, and document it (README + wiki)
+
+Every userscript in this repo must be **thoroughly commented/annotated** — not
+just for users, but as a learning and maintenance aid. This is a hard
+requirement for new scripts and for edits to existing ones.
+
+- **Header block** after the metadata: a high-level summary of what the script
+  does, how it works (the non-obvious mechanics — APIs, parsing, decryption,
+  rate limiting), why notable permissions/`@require`/`@connect` are needed, and
+  how it's configured.
+- **Inline comments** explaining intent (the "why"), section banners for major
+  parts, and JSDoc-style comments on functions. Favour clarity over brevity.
+- **Keep the comments true when you edit.** Annotations that no longer match the
+  code are worse than none — update them in the **same** change, every time, and
+  bump `@version`.
+
+Each script also ships **two layers of human docs, kept in step with the code**:
+
+1. **`scripts/<slug>/README.md`** — install link, what it does, options/settings,
+   security & permissions notes, troubleshooting. (Required for every script.)
+2. **GitHub Wiki page(s)** — source lives in [`docs/wiki/`](../../docs/wiki/)
+   (committed, portable; mirrored to the wiki — see `docs/README.md`). Add a
+   `docs/wiki/<Script>.md` usage page, link it from `Home.md` and `_Sidebar.md`,
+   and add script-specific entries to `FAQ.md`.
+
+When code behaviour changes, the annotations, the per-script README, **and** the
+wiki page all update in the same session (this composes with the "keep docs
+current" task above).
+
 ## ⭐ Standing task — keep `.gitignore` current
 
 **After any change that could introduce new ignorable artifacts, review and

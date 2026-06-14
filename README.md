@@ -36,6 +36,7 @@ Userscripts/
 │   ├── build-index.mjs          # generates the Pages install index
 │   ├── validate-metadata.mjs    # CI gate: checks required metadata
 │   └── lib/meta.mjs             # shared metadata parser/validator
+├── docs/                        # long-form docs; docs/wiki/ = GitHub Wiki source
 ├── site/                        # generated Pages output (built in CI, git-ignored)
 ├── .github/                     # workflows, issue/PR templates, Dependabot
 ├── .claude/                     # Claude context + memory (committed, portable)
