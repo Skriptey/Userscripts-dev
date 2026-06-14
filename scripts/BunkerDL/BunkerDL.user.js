@@ -311,16 +311,23 @@
     );
   }
 
-  /** Decode HTML entities (for og:title, which is attribute-escaped). Bunkr
-   *  occasionally double-encodes, so we run it twice. */
+  /** Decode HTML entities in og:title (which is attribute-escaped). Pure string
+   *  work — no DOM/innerHTML, so there's no XSS sink (the title is only used for
+   *  filenames + textContent anyway). Bunkr occasionally double-encodes, so we
+   *  run the pass twice. Handles named (&amp; &lt; &gt; &quot; &apos; &nbsp;) and
+   *  numeric (&#39; &#x27;) entities; unknown entities are left untouched. */
   function htmlUnescape(str) {
-    const ta = document.createElement('textarea');
-    let out = String(str || '');
-    for (let i = 0; i < 2; i++) {
-      ta.innerHTML = out;
-      out = ta.value;
-    }
-    return out;
+    const named = { amp: '&', lt: '<', gt: '>', quot: '"', apos: "'", nbsp: ' ' };
+    const pass = (s) =>
+      s.replace(/&(#x[0-9a-fA-F]+|#\d+|[a-zA-Z][a-zA-Z0-9]*);/g, (m, e) => {
+        if (e[0] === '#') {
+          const cp =
+            e[1] === 'x' || e[1] === 'X' ? parseInt(e.slice(2), 16) : parseInt(e.slice(1), 10);
+          return Number.isFinite(cp) && cp > 0 ? String.fromCodePoint(cp) : m;
+        }
+        return Object.prototype.hasOwnProperty.call(named, e) ? named[e] : m;
+      });
+    return pass(pass(String(str || '')));
   }
 
   /** Decode a JS/JSON string literal value (handles \uXXXX, \", \\, \/ …). */
