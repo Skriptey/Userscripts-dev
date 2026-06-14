@@ -1,0 +1,24 @@
+{
+  "name": "skriptey-userscripts",
+  "version": "0.1.0",
+  "private": true,
+  "description": "A collection of browser userscripts by Skriptey.",
+  "type": "module",
+  "license": "GPL-3.0-or-later",
+  "homepage": "https://skriptey.github.io/Userscripts/",
+  "repository": {
+    "type": "git",
+    "url": "https://github.com/Skriptey/Userscripts.git"
+  },
+  "bugs": {
+    "url": "https://github.com/Skriptey/Userscripts/issues"
+  },
+  "engines": {
+    "node": ">=20"
+  },
+  "scripts": {
+    "validate": "node tools/validate-metadata.mjs",
+    "build:index": "node tools/build-index.mjs",
+    "build": "npm run validate && npm run build:index"
+  }
+}
