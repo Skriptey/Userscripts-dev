@@ -15,18 +15,18 @@ install, so keep scripts readable and self-contained.
 2. **Fill in the metadata block.** Required keys (CI enforces these via
    `tools/validate-metadata.mjs`):
 
-   | Key | Notes |
-   | --- | --- |
-   | `@name` | Human-readable title |
-   | `@namespace` | `https://github.com/Skriptey/Userscripts` |
-   | `@version` | Semver-ish, e.g. `1.0.0` — **bump on every change** |
-   | `@description` | One sentence |
-   | `@author` | `Skriptey` or your name |
-   | `@license` | `GPL-3.0-or-later` |
-   | `@match` or `@include` | The target site(s) |
-   | `@grant` | `none`, or the `GM_*` APIs you use |
-   | `@downloadURL` | `https://skriptey.github.io/Userscripts/<slug>/<slug>.user.js` |
-   | `@updateURL` | same as `@downloadURL` |
+   | Key                    | Notes                                                          |
+   | ---------------------- | -------------------------------------------------------------- |
+   | `@name`                | Human-readable title                                           |
+   | `@namespace`           | `https://github.com/Skriptey/Userscripts`                      |
+   | `@version`             | Semver-ish, e.g. `1.0.0` — **bump on every change**            |
+   | `@description`         | One sentence                                                   |
+   | `@author`              | `Skriptey` or your name                                        |
+   | `@license`             | `GPL-3.0-or-later`                                             |
+   | `@match` or `@include` | The target site(s)                                             |
+   | `@grant`               | `none`, or the `GM_*` APIs you use                             |
+   | `@downloadURL`         | `https://skriptey.github.io/Userscripts/<slug>/<slug>.user.js` |
+   | `@updateURL`           | same as `@downloadURL`                                         |
 
    Recommended extras: `@run-at`, `@icon`, `@homepageURL`
    (`…/tree/main/scripts/<slug>`), `@supportURL`
@@ -42,15 +42,17 @@ install, so keep scripts readable and self-contained.
 4. **Add `scripts/<slug>/README.md`** describing what the script does and an
    install link.
 
-5. **Validate locally:**
+5. **Check locally:**
 
    ```bash
-   npm run validate      # checks every script's metadata block
-   npm run build:index   # optional: regenerates site/ to preview the index
+   npm install           # one-time: installs ESLint + Prettier (dev only)
+   npm run check         # ESLint + Prettier check + metadata validation
+   npm run format        # auto-format your changes
+   npm run build:index   # optional: regenerate site/ to preview the index
    ```
 
 6. **Open a pull request.** The PR template checklist must pass; the
-   `Validate`, `CodeQL`, and `Secret scan` checks run automatically.
+   `Lint & validate`, `CodeQL`, and `Secret scan` checks run automatically.
 
 ## Updating an existing script
 
@@ -60,8 +62,11 @@ script's slug.
 
 ## Style
 
-- Plain ES modules of behaviour wrapped in an IIFE; no transpilation.
-- 2-space indent, semicolons, single quotes (see `.editorconfig`).
+- Plain JavaScript wrapped in an IIFE; no transpilation.
+- **ESLint + Prettier** enforce quality and formatting — run `npm run check`, and
+  `npm run format` to auto-fix. Prettier owns formatting; don't hand-fight it.
+- 2-space indent, semicolons, single quotes (`.editorconfig` / `.prettierrc.json`).
+- The lint/format tooling is **dev-only** — the `.user.js` files still ship verbatim.
 - No minification — readability is a feature for a public collection.
 - Never commit secrets, tokens, or personal data.
 

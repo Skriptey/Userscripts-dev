@@ -30,8 +30,11 @@ private notes in `.claude/memory/`; keep it to non-sensitive project facts.
 - One folder per script: `scripts/<slug>/<slug>.user.js` (folder name, slug, and
   filename all match; slug is lowercase-hyphenated).
 - Each script folder has its own `README.md`.
-- `tools/` holds dependency-free Node ESM helpers (`build-index.mjs`,
-  `validate-metadata.mjs`, `lib/meta.mjs`). Keep them dependency-free.
+- `tools/` holds Node ESM helpers (`build-index.mjs`, `validate-metadata.mjs`,
+  `lib/meta.mjs`) — keep them **runtime dependency-free** (Node built-ins only).
+- Dev tooling: **ESLint (flat config, `eslint.config.js`) + Prettier**
+  (devDependencies). Run `npm run check` (lint + format-check + validate) and
+  `npm run format`. Lint/format never touch shipped scripts — they ship verbatim.
 - `site/` is **generated** by `tools/build-index.mjs` and git-ignored — never
   commit it; it is built and deployed to Pages by `.github/workflows/pages.yml`.
 
@@ -41,8 +44,8 @@ Every script must declare: `@name @namespace @version @description @author
 @license @match`/`@include @grant @downloadURL @updateURL`. `@license` is
 `GPL-3.0-or-later`. `@downloadURL`/`@updateURL` point at
 `https://skriptey.github.io/Userscripts/<slug>/<slug>.user.js`. Bump `@version`
-on every change to an existing script. Run `npm run validate` before proposing a
-script change.
+on every change to an existing script. Run `npm run check` (lint + Prettier +
+metadata) before proposing a script change.
 
 ## ⭐ Standing task — keep docs current after every change (incl. after push)
 
