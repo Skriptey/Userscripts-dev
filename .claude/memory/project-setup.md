@@ -9,6 +9,7 @@ Skriptey/Userscripts is a **public, organization-owned** GitHub repo for
 developing and releasing browser userscripts.
 
 **Key decisions (initial setup 2026-06-14):**
+
 - Structure: **one folder per script** under `scripts/<slug>/`, **plain
   hand-written JavaScript, no build step** (Option 1). Chosen over a
   vite/vite-plugin-monkey build pipeline for transparency (the repo file is
@@ -22,9 +23,12 @@ developing and releasing browser userscripts.
   managers auto-update via each script's `@updateURL`.
 - Generated `site/` is **git-ignored** (built in CI, never committed).
 
-**Tooling:** dependency-free Node ESM under `tools/` (`build-index.mjs`,
-`validate-metadata.mjs`, `lib/meta.mjs`). `npm run validate` is the CI gate for
-required metadata.
+**Tooling:** Node ESM under `tools/` (`build-index.mjs`, `validate-metadata.mjs`,
+`lib/meta.mjs`) — **runtime dependency-free** (Node built-ins only). Dev tooling:
+**ESLint (flat config) + Prettier** (devDependencies), run via `npm run check` /
+`npm run format`; the `Lint & validate` workflow is the CI gate (lint + format +
+metadata + index build). The `.user.js` scripts still ship verbatim — lint/format
+never rewrite what users install.
 
 **Security stack:** CodeQL (`codeql-action@v4`, js/ts, build-mode none), gitleaks
 **CLI 8.30.1** (NOT the licensed `gitleaks-action`), Dependabot (npm +

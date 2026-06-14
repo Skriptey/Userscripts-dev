@@ -1,0 +1,1499 @@
+// ==UserScript==
+// @name         BunkerDL — Bunkr bulk downloader
+// @namespace    https://github.com/Skriptey/Userscripts
+// @version      1.2.0
+// @description  Adds rate-limited bulk-download controls (by media type, bundled into size-capped ZIPs) to Bunkr albums and balbums.st listing pages.
+// @author       Skriptey
+// @license      GPL-3.0-or-later
+// @match        https://balbums.st/*
+// @match        https://www.balbums.st/*
+// Bunkr spans ~20 rotating TLDs, which a @match pattern can't wildcard, so the
+// @include regex below is the real Bunkr matcher (covers every TLD + subdomain,
+// album /a/ and file /f//v//i//d/ pages). The explicit @match lines are a
+// fallback for managers that down-rank @include; boot() path-checks before
+// injecting, so matching a whole domain is harmless.
+// @match        https://bunkr.cr/*
+// @match        https://bunkr.ru/*
+// @match        https://bunkr.si/*
+// @match        https://bunkr.ws/*
+// @match        https://bunkr.fi/*
+// @match        https://bunkr.ph/*
+// @match        https://bunkr.pk/*
+// @match        https://bunkr.ps/*
+// @match        https://bunkr.ac/*
+// @match        https://bunkr.ci/*
+// @match        https://bunkr.sk/*
+// @match        https://bunkr.media/*
+// @match        https://bunkr.site/*
+// @match        https://bunkr.black/*
+// @match        https://bunkr.red/*
+// @match        https://bunkr.su/*
+// @match        https://bunkrr.su/*
+// @include      /^https?:\/\/(?:[^\/.]+\.)*bunkrr?\.[a-z]{2,}\/(?:a|f|v|i|d)\/[^\/?#]+/
+// @run-at       document-idle
+// @grant        unsafeWindow
+// @grant        GM_xmlhttpRequest
+// @grant        GM_setValue
+// @grant        GM_getValue
+// @grant        GM_registerMenuCommand
+// @grant        GM_notification
+// @grant        GM_addStyle
+// @grant        GM_download
+// @grant        GM_deleteValue
+// @grant        GM_listValues
+// @connect      balbums.st
+// @connect      bunkr.cr
+// @connect      bunkr.ru
+// @connect      bunkr.su
+// @connect      bunkrr.su
+// @connect      bunkrr.ru
+// @connect      bunkr.ac
+// @connect      bunkr.ci
+// @connect      bunkr.fi
+// @connect      bunkr.ph
+// @connect      bunkr.pk
+// @connect      bunkr.ps
+// @connect      bunkr.si
+// @connect      bunkr.sk
+// @connect      bunkr.ws
+// @connect      bunkr.black
+// @connect      bunkr.red
+// @connect      bunkr.media
+// @connect      bunkr.site
+// @connect      bunkr.ax
+// @connect      bunkr.cat
+// @connect      bunkr.la
+// @connect      bunkr.is
+// @connect      bunkr.to
+// @connect      cdn.cr
+// @require      https://cdnjs.cloudflare.com/ajax/libs/jszip/3.10.1/jszip.min.js
+// @homepageURL  https://github.com/Skriptey/Userscripts/tree/main/scripts/BunkerDL
+// @supportURL   https://github.com/Skriptey/Userscripts/issues
+// @downloadURL  https://skriptey.github.io/Userscripts/BunkerDL/BunkerDL.user.js
+// @updateURL    https://skriptey.github.io/Userscripts/BunkerDL/BunkerDL.user.js
+// ==/UserScript==
+
+// SPDX-License-Identifier: GPL-3.0-or-later
+/* global JSZip */
+
+// ===========================================================================
+//  BunkerDL — Bunkr bulk downloader
+// ===========================================================================
+//
+//  WHAT THIS SCRIPT DOES
+//  ---------------------
+//  • On a Bunkr ALBUM page (https://<any-bunkr-domain>/a/<id>) it adds a
+//    "Bulk Download ▾" dropdown next to the page's "Advanced Filters" control
+//    (or, if that control can't be found, a floating button bottom-right).
+//    The dropdown offers: Images / Videos / Audio / Archives / All.
+//  • On balbums.st listing pages (search, /live, /topalbums, /topvideos,
+//    /topfiles, /topimages) it adds a small "⬇ Download ▾" dropdown under each
+//    album card. Picking a type fetches that album from Bunkr and downloads it.
+//  • On a single Bunkr file page (/f/ /v/ /i/ /d/) it adds a download button that
+//    fetches just that one file directly (no ZIP).
+//
+//  HOW DOWNLOADING WORKS (verified live 2026-06-14; Bunkr changes this often)
+//  -------------------------------------------------------------------
+//  1. The COMPLETE file manifest lives only on an album's *advanced view*
+//     (`?advanced=1`), as a JS array `window.albumFiles = [ {id, original, slug,
+//     name, size, timestamp, …}, ... ]`. The default album page only renders a
+//     paginated subset. So BunkerDL fetches the `?advanced=1` HTML in the
+//     background (this IS the "Advanced View" step — done without navigating you
+//     away) and parses the array. Sorting by size is then done internally
+//     (largest-first), so the site's "Size" button isn't needed. See
+//     fetchAlbum() + parseAlbumFiles().
+//  2. The real CDN URL for a file is NOT in the page. We resolve it per-file by
+//     POSTing the file's `id` (as a STRING — a numeric id returns HTTP 400) to
+//     Bunkr's download API (https://apidl.bunkr.ru/api/_001_v2) with
+//     Referer/Origin of get.bunkrr.su. The API returns an *encrypted* URL:
+//     base64 → XOR with the time-based key "SECRET_KEY_<apiTimestamp/3600>" →
+//     UTF-8 (the timestamp is the API response's, not the manifest's). The
+//     resolved media lives on a rotating host under cdn.cr (e.g. c5bu-b.cdn.cr).
+//     See resolveFileUrl() + xorDecrypt(). (Scheme mirrors gallery-dl's Bunkr
+//     extractor, the most reliably-maintained reference.)
+//  3. We download each file with GM_xmlhttpRequest (cross-origin, with progress),
+//     carrying the Referer the CDN requires, rate-limited with backoff on HTTP
+//     429/503, optionally in parallel (concurrency setting). Each download is
+//     size-verified against the manifest (truncated files retry), then bundled
+//     into ZIPs capped at a configurable size (default 1 GiB), named
+//     "<AlbumName>_1.zip", "<AlbumName>_2.zip", … Completed files are remembered
+//     so an interrupted album resumes, and filenames are decoded (Bunkr uses "+"
+//     and %20 for spaces).
+//
+//  @connect set — the resolution API is on bunkr.ru (apidl.bunkr.ru), album
+//  HTML on the various bunkr TLDs, and media on cdn.cr; balbums.st for its
+//  cards. If Bunkr moves media to a new CDN domain, downloads will fail and the
+//  progress log prints the blocked host so it can be added here (and reported).
+//  See scripts/BunkerDL/README.md → "Security & permissions".
+//
+//  CONFIGURATION — open your userscript manager's menu for BunkerDL to set the
+//  max ZIP size, request delay/jitter, retries, parallel downloads, oversize-file
+//  behaviour, ZIP vs individual mode, compression, pre-flight confirmation, size
+//  verification, resume, and GM_download saving; plus "Clear resume data".
+//  Settings persist via GM storage.
+//
+//  This script ships verbatim (no build step). Keep the comments accurate when
+//  you edit it — see the repo standing task on annotations.
+// ===========================================================================
+
+(function () {
+  'use strict';
+
+  // -------------------------------------------------------------------------
+  //  Section 0 — guard against double injection
+  // -------------------------------------------------------------------------
+  // Userscript managers can occasionally run a script twice (e.g. bfcache,
+  // SPA-ish navigations). A window flag keeps us idempotent.
+  if (window.__bunkerDL_loaded) return;
+  window.__bunkerDL_loaded = true;
+
+  // -------------------------------------------------------------------------
+  //  Section 1 — constants & settings
+  // -------------------------------------------------------------------------
+
+  const MIB = 1024 * 1024;
+
+  // Default, user-overridable settings (persisted via GM_setValue/GM_getValue).
+  const DEFAULTS = {
+    maxZipMB: 1024, // target maximum size of each generated ZIP, in MiB
+    delayMs: 1500, // base pause between files (rate limiting)
+    jitterMs: 750, // random extra 0..jitterMs added to each pause (looks less robotic)
+    maxRetries: 4, // attempts per file before giving up
+    backoffBaseMs: 5000, // first backoff wait after a rate-limit response
+    backoffMaxMs: 120000, // cap on backoff wait
+    oversize: 'ask', // a single file bigger than the ZIP cap: 'ask' | 'extend' | 'skip'
+    compression: 'STORE', // 'STORE' (fast, no recompress — best for media) or 'DEFLATE'
+    zip: true, // true = bundle into ZIPs; false = save each file individually
+    concurrency: 1, // parallel downloads (1 = sequential; higher = faster but more ban risk)
+    confirm: true, // show a pre-flight summary + confirmation before a job starts
+    verifySize: true, // re-download files whose byte size is short of the manifest size
+    resume: true, // remember completed files so an interrupted album can resume
+    useGmDownload: false, // save via GM_download (manager handles saving) instead of an <a> click
+    apiEndpoint: 'https://apidl.bunkr.ru/api/_001_v2', // Bunkr download-resolution API
+  };
+
+  // Live settings object, merged from storage on top of the defaults.
+  const settings = loadSettings();
+
+  /** Read persisted settings, falling back to DEFAULTS for any missing key. */
+  function loadSettings() {
+    const s = { ...DEFAULTS };
+    for (const key of Object.keys(DEFAULTS)) {
+      try {
+        const v = GM_getValue(key, undefined);
+        if (v !== undefined && v !== null && v !== '') s[key] = v;
+      } catch {
+        /* GM storage unavailable — stick with defaults */
+      }
+    }
+    return s;
+  }
+
+  /** Persist one setting and update the in-memory copy. */
+  function saveSetting(key, value) {
+    settings[key] = value;
+    try {
+      GM_setValue(key, value);
+    } catch {
+      /* ignore */
+    }
+  }
+
+  // File-type → extension map. Used to filter which files a menu option grabs.
+  const EXT = {
+    images: [
+      'jpg',
+      'jpeg',
+      'png',
+      'gif',
+      'webp',
+      'avif',
+      'bmp',
+      'tif',
+      'tiff',
+      'heic',
+      'heif',
+      'jfif',
+      'svg',
+      'ico',
+    ],
+    videos: [
+      'mp4',
+      'mkv',
+      'webm',
+      'mov',
+      'avi',
+      'm4v',
+      'ts',
+      'm2ts',
+      'mpg',
+      'mpeg',
+      'wmv',
+      'flv',
+      '3gp',
+      'ogv',
+    ],
+    audio: ['mp3', 'm4a', 'flac', 'wav', 'ogg', 'oga', 'opus', 'aac', 'wma', 'aiff', 'aif'],
+    archives: ['zip', 'rar', '7z', 'tar', 'gz', 'tgz', 'bz2', 'xz', 'zst', 'cbz', 'cbr', 'iso'],
+  };
+
+  // The five dropdown options. `key` drives filtering; 'all' means everything.
+  const CATEGORIES = [
+    { key: 'images', label: 'Download Images' },
+    { key: 'videos', label: 'Download Videos' },
+    { key: 'audio', label: 'Download Audio' },
+    { key: 'archives', label: 'Download Archives' },
+    { key: 'all', label: 'Download All' },
+  ];
+
+  // -------------------------------------------------------------------------
+  //  Section 2 — small utilities
+  // -------------------------------------------------------------------------
+
+  const sleep = (ms) => new Promise((r) => setTimeout(r, ms));
+
+  /** Base pause with jitter, used between files for polite rate limiting. */
+  const politePause = () => sleep(settings.delayMs + Math.floor(Math.random() * settings.jitterMs));
+
+  /** Human-readable byte size, e.g. 1536000000 → "1.43 GiB". */
+  function formatBytes(n) {
+    if (!n || n < 0) return '0 B';
+    const u = ['B', 'KiB', 'MiB', 'GiB', 'TiB'];
+    let i = 0;
+    while (n >= 1024 && i < u.length - 1) {
+      n /= 1024;
+      i++;
+    }
+    return `${n.toFixed(i ? 2 : 0)} ${u[i]}`;
+  }
+
+  /** Turn a Bunkr-style encoded filename into a readable one. Bunkr uses "+" for
+   *  spaces and may percent-encode characters (e.g. "%20", "%28"), both in URLs
+   *  and in stored names. Decode both so ZIP entries and saved files read
+   *  naturally — e.g. "My+File%20(1).mp4" → "My File (1).mp4". */
+  function decodeFileName(name) {
+    const s = String(name || '').replace(/\+/g, ' '); // "+" → space (Bunkr convention)
+    try {
+      return decodeURIComponent(s); // "%20" → space, "%28" → "(", etc.
+    } catch {
+      return s.replace(/%20/gi, ' '); // malformed % escape — at least fix spaces
+    }
+  }
+
+  /** Lower-cased file extension (no dot), or '' if none. */
+  function extOf(name) {
+    const m = /\.([a-z0-9]+)(?:$|\?)/i.exec(name || '');
+    return m ? m[1].toLowerCase() : '';
+  }
+
+  /** Which CATEGORIES.key a filename belongs to ('images'|'videos'|...|'other'). */
+  function categoryOf(name) {
+    const e = extOf(name);
+    for (const key of Object.keys(EXT)) if (EXT[key].includes(e)) return key;
+    return 'other';
+  }
+
+  /** True if a file should be included for the chosen menu option. */
+  function fileMatchesCategory(name, chosen) {
+    return chosen === 'all' || categoryOf(name) === chosen;
+  }
+
+  /** Strip characters that are illegal in filenames on common OSes. Keeps dots
+   *  (album names like "TravelVids.xyz" rely on them). */
+  function sanitizeFilename(name) {
+    return (
+      String(name || '')
+        .replace(/[<>:"/\\|?*]/g, '_') // strip path-illegal characters (incl. backslash)
+        .replace(/\s+/g, ' ')
+        .replace(/^\.+/, '') // no leading dots (hidden files)
+        .trim()
+        .slice(0, 180) || 'bunkr-album'
+    );
+  }
+
+  /** Decode HTML entities in og:title (which is attribute-escaped). Pure string
+   *  work — no DOM/innerHTML, so there's no XSS sink (the title is only used for
+   *  filenames + textContent anyway). Bunkr occasionally double-encodes, so we
+   *  run the pass twice. Handles named (&amp; &lt; &gt; &quot; &apos; &nbsp;) and
+   *  numeric (&#39; &#x27;) entities; unknown entities are left untouched. */
+  function htmlUnescape(str) {
+    const named = { amp: '&', lt: '<', gt: '>', quot: '"', apos: "'", nbsp: ' ' };
+    const pass = (s) =>
+      s.replace(/&(#x[0-9a-fA-F]+|#\d+|[a-zA-Z][a-zA-Z0-9]*);/g, (m, e) => {
+        if (e[0] === '#') {
+          const cp =
+            e[1] === 'x' || e[1] === 'X' ? parseInt(e.slice(2), 16) : parseInt(e.slice(1), 10);
+          return Number.isFinite(cp) && cp > 0 ? String.fromCodePoint(cp) : m;
+        }
+        return Object.prototype.hasOwnProperty.call(named, e) ? named[e] : m;
+      });
+    return pass(pass(String(str || '')));
+  }
+
+  /** Decode a JS/JSON string literal value (handles \uXXXX, \", \\, \/ …). */
+  function decodeJsString(raw) {
+    if (raw == null) return '';
+    const s = String(raw);
+    // Double-quoted? JSON.parse handles all standard escapes for us.
+    if (s.startsWith('"') && s.endsWith('"')) {
+      try {
+        return JSON.parse(s);
+      } catch {
+        /* fall through to manual */
+      }
+    }
+    // Single-quoted or bare — strip quotes and unescape the common cases.
+    return s
+      .replace(/^['"]|['"]$/g, '')
+      .replace(/\\u([0-9a-fA-F]{4})/g, (_, h) => String.fromCharCode(parseInt(h, 16)))
+      .replace(/\\(["'/\\])/g, '$1')
+      .replace(/\\n/g, '\n')
+      .replace(/\\t/g, '\t');
+  }
+
+  /** base64 string → Uint8Array (tolerates URL-safe base64). */
+  function base64ToBytes(b64) {
+    let s = String(b64).replace(/-/g, '+').replace(/_/g, '/').trim();
+    while (s.length % 4) s += '=';
+    const bin = atob(s);
+    const out = new Uint8Array(bin.length);
+    for (let i = 0; i < bin.length; i++) out[i] = bin.charCodeAt(i);
+    return out;
+  }
+
+  /** XOR-decrypt Bunkr's encrypted URL bytes with a string key, returning UTF-8.
+   *  Mirrors gallery-dl's decrypt_xor: cyclic byte XOR against the key. */
+  function xorDecrypt(bytes, keyStr) {
+    const key = new TextEncoder().encode(keyStr);
+    const out = new Uint8Array(bytes.length);
+    for (let i = 0; i < bytes.length; i++) out[i] = bytes[i] ^ key[i % key.length];
+    return new TextDecoder().decode(out);
+  }
+
+  // -------------------------------------------------------------------------
+  //  Section 3 — album manifest parsing
+  // -------------------------------------------------------------------------
+  //  A "manifest item" is { id, name (filename), slug, size, timestamp }.
+
+  /**
+   * Pull the file objects out of a `window.albumFiles = [ ... ]` blob of HTML/JS
+   * text. Tolerant of unquoted keys and trailing commas, so it works whether the
+   * array is strict JSON or loose JS. Returns [] if nothing parseable is found.
+   * @param {string} html  full page HTML (current document or a cross-origin fetch)
+   */
+  function parseAlbumFiles(html) {
+    if (!html) return [];
+
+    // Isolate the array literal. `window.albumFiles` is the last statement in its
+    // <script>, so we slice from the opening "[" to the closing "</script>".
+    const start = html.indexOf('window.albumFiles');
+    if (start === -1) return [];
+    const open = html.indexOf('[', start);
+    const close = html.indexOf('</script>', open);
+    if (open === -1) return [];
+    let arrText = html.slice(open, close === -1 ? undefined : close);
+    const lastBracket = arrText.lastIndexOf(']'); // drop any trailing `;` etc.
+    if (lastBracket !== -1) arrText = arrText.slice(0, lastBracket + 1);
+
+    // Normalise one already-decoded record into our manifest shape (or null).
+    const toItem = (o) => {
+      const id = o.id;
+      const name = decodeFileName(o.name); // "+"/"%20" → spaces, etc.
+      if (id == null || !name) return null;
+      return {
+        id: /^-?\d+$/.test(String(id)) ? Number(id) : id,
+        name,
+        slug: o.slug || '',
+        size: Number(o.size) || 0,
+        timestamp: Number(o.timestamp) || 0,
+      };
+    };
+
+    // Tier 1 — try to JSON-parse the whole array after quoting bare keys and
+    // dropping trailing commas. Also copes with nested objects, should Bunkr add
+    // any. The displayed filename is `original`; `name` is the storage UUID.
+    try {
+      const normalized = arrText
+        .replace(/([{,]\s*)([A-Za-z_$][\w$]*)\s*:/g, '$1"$2":')
+        .replace(/,(\s*[}\]])/g, '$1');
+      const parsed = JSON.parse(normalized);
+      if (Array.isArray(parsed)) {
+        const items = parsed
+          .map((o) =>
+            toItem({
+              id: o.id,
+              name: o.original ?? o.name,
+              slug: o.slug,
+              size: o.size,
+              timestamp: o.timestamp,
+            }),
+          )
+          .filter(Boolean);
+        if (items.length) return items;
+      }
+    } catch {
+      /* fall through to the tolerant per-object scan below */
+    }
+
+    // Tier 2 — tolerant scan: each record is a flat `{ ... }` block (no nesting),
+    // so we can match and field-extract one object at a time.
+    const items = [];
+    for (const block of arrText.match(/\{[^{}]*\}/g) || []) {
+      const item = toItem({
+        id: readField(block, 'id'),
+        name: decodeJsString(readRaw(block, 'original')) || decodeJsString(readRaw(block, 'name')),
+        slug: decodeJsString(readRaw(block, 'slug')),
+        size: readField(block, 'size'),
+        timestamp: readField(block, 'timestamp'),
+      });
+      if (item) items.push(item);
+    }
+    return items;
+  }
+
+  /** Return the raw (still-quoted) value text for a key inside one object block. */
+  function readRaw(block, key) {
+    const re = new RegExp(
+      // optional quotes around the key, then "key" : value
+      '["\']?' +
+        key +
+        '["\']?\\s*:\\s*("(?:\\\\.|[^"\\\\])*"|\'(?:\\\\.|[^\'\\\\])*\'|true|false|null|-?\\d+(?:\\.\\d+)?)',
+    );
+    const m = re.exec(block);
+    return m ? m[1] : null;
+  }
+
+  /** Read a numeric/bare field (strips quotes), or null. */
+  function readField(block, key) {
+    const raw = readRaw(block, key);
+    if (raw == null) return null;
+    return raw.replace(/^['"]|['"]$/g, '');
+  }
+
+  /** Extract the album display name from a page's og:title meta tag. */
+  function parseAlbumTitle(html) {
+    const m = /property=["']og:title["']\s+content=["']([^"']*)["']/i.exec(html || '');
+    return m ? htmlUnescape(m[1]).trim() : '';
+  }
+
+  /** Stable per-album key for resume storage — the `/a/<id>` path, lower-cased
+   *  (mirror TLDs share the same id, so the path dedupes them across domains). */
+  function albumKeyFrom(url) {
+    try {
+      return new URL(url, location.href).pathname.toLowerCase();
+    } catch {
+      return String(url || '');
+    }
+  }
+
+  /** Add `?advanced=1` to an album URL. That view embeds the COMPLETE manifest;
+   *  the default album page only renders a paginated subset. */
+  function advancedUrl(url) {
+    try {
+      const u = new URL(url, location.href);
+      u.searchParams.set('advanced', '1');
+      return u.href;
+    } catch {
+      return url + (url.includes('?') ? '&' : '?') + 'advanced=1';
+    }
+  }
+
+  /**
+   * Resolve an album to `{ title, items }` from its advanced-view manifest.
+   * This is the "trigger Advanced View" step — fetched in the background so the
+   * user is never navigated away. Used for both the current Bunkr album and
+   * balbums cards (cross-origin).
+   * @param {string} albumUrl    the album's `/a/<id>` URL (any Bunkr domain)
+   * @param {boolean} preferLive  if we're already on the advanced view and
+   *   `window.albumFiles` is populated, use it instead of refetching.
+   */
+  async function fetchAlbum(albumUrl, preferLive) {
+    const key = albumKeyFrom(albumUrl);
+    if (preferLive) {
+      try {
+        const live = unsafeWindow.albumFiles;
+        if (Array.isArray(live) && live.length) {
+          const items = live
+            .map((f) => ({
+              id: f.id,
+              name: decodeFileName(decodeJsString(f.original || f.name || '')),
+              slug: f.slug || '',
+              size: Number(f.size) || 0,
+              timestamp: 0,
+            }))
+            .filter((f) => f.id != null && f.name);
+          if (items.length) {
+            const metaEl = document.querySelector('meta[property="og:title"]');
+            return { title: (metaEl?.content || '').trim() || document.title, items, key };
+          }
+        }
+      } catch {
+        /* sandboxed from page globals — fall through to fetching */
+      }
+    }
+    // Fetch the advanced view (same-origin on Bunkr; cross-origin from balbums —
+    // both pass Cloudflare with the browser's real User-Agent via GM_xhr).
+    const res = await gmRequest({ method: 'GET', url: advancedUrl(albumUrl) });
+    if (res.status < 200 || res.status >= 300) throw new Error(`album HTTP ${res.status}`);
+    const html = res.responseText;
+    return { title: parseAlbumTitle(html) || document.title, items: parseAlbumFiles(html), key };
+  }
+
+  // -------------------------------------------------------------------------
+  //  Section 4 — networking (GM_xmlhttpRequest wrappers)
+  // -------------------------------------------------------------------------
+
+  // Currently-running request, so Cancel can abort an in-flight download.
+  let activeRequest = null;
+
+  /** Promise wrapper around GM_xmlhttpRequest. Resolves for ANY HTTP status
+   *  (caller inspects .status); rejects only on network/abort/timeout. */
+  function gmRequest(opts) {
+    return new Promise((resolve, reject) => {
+      const handle = GM_xmlhttpRequest({
+        method: opts.method || 'GET',
+        url: opts.url,
+        headers: opts.headers || {},
+        data: opts.data,
+        responseType: opts.responseType, // 'blob' for files; undefined (text) for the API
+        timeout: opts.timeout || 0,
+        onprogress: opts.onprogress,
+        onload: (res) => {
+          activeRequest = null;
+          resolve(res);
+        },
+        onerror: () => {
+          activeRequest = null;
+          reject(new Error('network error'));
+        },
+        ontimeout: () => {
+          activeRequest = null;
+          reject(new Error('timeout'));
+        },
+        onabort: () => {
+          activeRequest = null;
+          reject(new Error('aborted'));
+        },
+      });
+      activeRequest = handle;
+    });
+  }
+
+  /**
+   * Resolve a file's real CDN URL from its id. POSTs {id} to the Bunkr download
+   * API and decrypts the response if needed. Returns `{ url, referer }` — the
+   * referer must be sent with the media download (see resolveFileUrl body).
+   * NOTE: the id MUST be sent as a string — a numeric id returns HTTP 400
+   * ("Invalid JSON payload"). Verified live 2026-06-14.
+   */
+  async function resolveFileUrl(id) {
+    const referer = `https://get.bunkrr.su/file/${id}`;
+    const res = await gmRequest({
+      method: 'POST',
+      url: settings.apiEndpoint,
+      headers: {
+        'Content-Type': 'application/json',
+        Referer: referer,
+        Origin: 'https://get.bunkrr.su',
+      },
+      data: JSON.stringify({ id: String(id) }),
+    });
+    if (res.status === 429 || res.status === 503) {
+      const e = new Error('rate-limited');
+      e.rateLimited = true;
+      e.retryAfter = retryAfterMs(res);
+      throw e;
+    }
+    if (res.status < 200 || res.status >= 300) throw new Error(`API HTTP ${res.status}`);
+
+    let data;
+    try {
+      data = JSON.parse(res.responseText);
+    } catch {
+      throw new Error('API returned non-JSON');
+    }
+    if (!data || !data.url) throw new Error('API returned no url');
+
+    // The CDN GET is gated on this exact Referer (the get.bunkrr.su download
+    // portal). Without it the CDN replies 403 {"error":"forbidden"}. GM_xhr can
+    // set Referer (a plain fetch cannot) — this is why we download via GM_xhr.
+    const url = data.encrypted
+      ? xorDecrypt(
+          base64ToBytes(data.url),
+          'SECRET_KEY_' + Math.floor(Number(data.timestamp) / 3600),
+        )
+      : data.url;
+    return { url, referer };
+  }
+
+  /** Parse a Retry-After header (seconds) into ms, if present. */
+  function retryAfterMs(res) {
+    const h = /retry-after:\s*(\d+)/i.exec(res.responseHeaders || '');
+    return h ? parseInt(h[1], 10) * 1000 : 0;
+  }
+
+  /**
+   * Download a resolved URL to a Blob, reporting progress. Throws with
+   * `.rateLimited` set on 429/503 so the caller can back off and retry.
+   */
+  async function downloadBlob(url, onProgress, referer) {
+    const res = await gmRequest({
+      method: 'GET',
+      url,
+      responseType: 'blob',
+      headers: referer ? { Referer: referer } : {},
+      onprogress: (e) => {
+        if (onProgress) onProgress(e.loaded, e.lengthComputable ? e.total : 0);
+      },
+    });
+    if (res.status === 429 || res.status === 503) {
+      const e = new Error('rate-limited');
+      e.rateLimited = true;
+      e.retryAfter = retryAfterMs(res);
+      throw e;
+    }
+    if (res.status < 200 || res.status >= 300) throw new Error(`download HTTP ${res.status}`);
+    const blob = res.response;
+    if (!(blob instanceof Blob) || blob.size === 0) throw new Error('empty download');
+    return blob;
+  }
+
+  // -------------------------------------------------------------------------
+  //  Section 5 — the download job (rate limiting, backoff, ZIP bin-packing)
+  // -------------------------------------------------------------------------
+
+  let jobRunning = false; // only one job at a time
+  let cancelRequested = false;
+
+  // ----- resume state (persisted per album so an interrupted job continues) ---
+  const RESUME_PREFIX = 'resume:';
+
+  /** Load saved progress for an album key → { done:Set<id>, part:number }. */
+  function loadResume(key) {
+    if (!settings.resume || !key) return { done: new Set(), part: 1 };
+    try {
+      const raw = GM_getValue(RESUME_PREFIX + key, null);
+      if (raw && Array.isArray(raw.done))
+        return { done: new Set(raw.done), part: Number(raw.part) || 1 };
+    } catch {
+      /* ignore */
+    }
+    return { done: new Set(), part: 1 };
+  }
+
+  /** Persist progress for an album key (only files whose ZIP was actually saved). */
+  function saveResume(key, state) {
+    if (!settings.resume || !key) return;
+    try {
+      GM_setValue(RESUME_PREFIX + key, { done: [...state.done], part: state.part });
+    } catch {
+      /* ignore */
+    }
+  }
+
+  /** Forget saved progress for one album (called after a clean full run). */
+  function clearResume(key) {
+    if (!key) return;
+    try {
+      GM_deleteValue(RESUME_PREFIX + key);
+    } catch {
+      /* ignore */
+    }
+  }
+
+  /** Delete every saved resume entry (menu command). Returns the count removed. */
+  function clearAllResume() {
+    let n = 0;
+    try {
+      for (const k of GM_listValues()) {
+        if (k.startsWith(RESUME_PREFIX)) {
+          GM_deleteValue(k);
+          n++;
+        }
+      }
+    } catch {
+      /* ignore */
+    }
+    return n;
+  }
+
+  /**
+   * Run a full bulk download.
+   * @param {{title:string, items:Array, key?:string}} album  from fetchAlbum()
+   * @param {string} chosen  one of CATEGORIES[].key
+   */
+  async function runJob(album, chosen) {
+    if (jobRunning) {
+      notify('BunkerDL', 'A download is already running — let it finish or cancel it first.');
+      return;
+    }
+
+    // Largest-first ordering improves ZIP bin-packing (first-fit-decreasing) and
+    // satisfies the "sort by size" planning step without touching the DOM.
+    const allFiles = album.items
+      .filter((f) => fileMatchesCategory(f.name, chosen))
+      .sort((a, b) => b.size - a.size);
+
+    if (!allFiles.length) {
+      notify('BunkerDL', `No ${chosen === 'all' ? '' : chosen + ' '}files found in this album.`);
+      return;
+    }
+
+    // Resume: skip files already completed in a previous run of this album.
+    const albumKey = album.key || '';
+    const resume = loadResume(albumKey);
+    const files = allFiles.filter((f) => !resume.done.has(f.id));
+    const skipped = allFiles.length - files.length;
+
+    if (!files.length) {
+      notify(
+        'BunkerDL',
+        `All ${allFiles.length} file(s) already downloaded for this album. ` +
+          `Use the menu's "Clear resume data" to start over.`,
+      );
+      return;
+    }
+
+    const maxZipBytes = Math.max(1, settings.maxZipMB) * MIB;
+    const totalBytes = files.reduce((s, f) => s + f.size, 0);
+
+    // Pre-flight confirmation so a huge album never starts by accident.
+    if (settings.confirm) {
+      const plan = settings.zip
+        ? `into ~${Math.max(1, Math.ceil(totalBytes / maxZipBytes))} ZIP(s) of up to ` +
+          `${settings.maxZipMB} MiB named "${sanitizeFilename(album.title)}_N.zip"`
+        : `as ${files.length} individual file(s)`;
+      const ok = window.confirm(
+        `BunkerDL — ${album.title || 'Bunkr album'}\n\n` +
+          `Download ${files.length} file(s) (~${formatBytes(totalBytes)}) ${plan}.` +
+          (skipped ? `\n(${skipped} already-downloaded file(s) will be skipped.)` : '') +
+          `\n${settings.concurrency > 1 ? settings.concurrency + ' parallel downloads' : 'One download at a time'}` +
+          `, rate-limited.\n\nContinue?`,
+      );
+      if (!ok) return;
+    }
+
+    jobRunning = true;
+    cancelRequested = false;
+    // try/finally guarantees jobRunning is cleared even if something throws.
+    try {
+      const albumName = sanitizeFilename(album.title);
+
+      const ui = createProgressUI();
+      ui.setTitle(
+        `${album.title || 'Album'} — ${files.length} file(s), ~${formatBytes(totalBytes)}`,
+      );
+      ui.onCancel(() => {
+        cancelRequested = true;
+        ui.log('Cancelling after in-flight downloads…');
+        if (activeRequest && activeRequest.abort) activeRequest.abort();
+      });
+
+      // --- ZIP packer state (mutated only inside the serialized packChain) ----
+      let zip = settings.zip ? new JSZip() : null;
+      let zipBytes = 0;
+      let zipCount = 0;
+      let zipPart = resume.part || 1;
+      let usedNames = new Set();
+      let pendingIds = []; // file ids in the current, not-yet-saved ZIP
+
+      let done = 0;
+      let bytesDone = 0;
+      let failures = 0;
+      let packChain = Promise.resolve();
+
+      /** Record ids as complete + persist — only once their ZIP is actually saved. */
+      function commit(ids) {
+        if (!ids.length || !settings.resume) return;
+        for (const id of ids) resume.done.add(id);
+        resume.part = zipPart;
+        saveResume(albumKey, resume);
+      }
+
+      /** Finalise the current ZIP and hand it to the browser. */
+      async function flushZip() {
+        if (!zip || zipCount === 0) return;
+        const name = `${albumName}_${zipPart}.zip`;
+        ui.log(`Zipping ${name} (${formatBytes(zipBytes)})…`);
+        ui.setCurrent(`Building ${name}…`, 0, 0);
+        const blob = await zip.generateAsync(
+          { type: 'blob', compression: settings.compression, streamFiles: true },
+          (meta) =>
+            ui.setCurrent(`Building ${name} — ${Math.round(meta.percent)}%`, meta.percent, 0),
+        );
+        await saveBlob(blob, name);
+        ui.log(`Saved ${name}`);
+        const saved = pendingIds;
+        zip = new JSZip();
+        zipBytes = 0;
+        zipCount = 0;
+        zipPart++;
+        usedNames = new Set();
+        pendingIds = [];
+        commit(saved); // persist AFTER the ZIP is saved and the part advanced
+      }
+
+      /** Ensure a name is unique within the current ZIP (foo.jpg → foo (1).jpg). */
+      function uniqueName(name) {
+        let candidate = name;
+        let n = 1;
+        while (usedNames.has(candidate)) {
+          const dot = name.lastIndexOf('.');
+          candidate = dot > 0 ? `${name.slice(0, dot)} (${n})${name.slice(dot)}` : `${name} (${n})`;
+          n++;
+        }
+        usedNames.add(candidate);
+        return candidate;
+      }
+
+      /** Pack (or, in individual mode, save) one downloaded file. Serialized. */
+      async function packOne(file, blob) {
+        const size = blob.size;
+        bytesDone += size;
+
+        if (!settings.zip) {
+          await saveBlob(blob, uniqueName(sanitizeFilename(file.name)));
+          commit([file.id]);
+          done++;
+          ui.setOverall(done, files.length, bytesDone, totalBytes);
+          return;
+        }
+
+        // Flush first if this file would overflow the current ZIP's cap.
+        if (zipCount > 0 && zipBytes + size > maxZipBytes) await flushZip();
+
+        // A single file larger than the whole cap needs a decision.
+        if (size > maxZipBytes) {
+          const decision = await decideOversize(file.name, size, maxZipBytes);
+          if (decision === 'skip') {
+            ui.log(`Skipped oversize "${file.name}" (${formatBytes(size)})`);
+            done++;
+            ui.setOverall(done, files.length, bytesDone, totalBytes);
+            return;
+          }
+          zip.file(uniqueName(sanitizeFilename(file.name)), blob, {
+            compression: settings.compression,
+          });
+          zipBytes += size;
+          zipCount++;
+          pendingIds.push(file.id);
+          ui.log(`Oversize "${file.name}" placed in its own ZIP (${formatBytes(size)})`);
+          await flushZip();
+          done++;
+          ui.setOverall(done, files.length, bytesDone, totalBytes);
+          return;
+        }
+
+        zip.file(uniqueName(sanitizeFilename(file.name)), blob, {
+          compression: settings.compression,
+        });
+        zipBytes += size;
+        zipCount++;
+        pendingIds.push(file.id);
+        done++;
+        ui.setOverall(done, files.length, bytesDone, totalBytes);
+      }
+
+      /** Download one file with retries, backoff and size verification. */
+      async function fetchFile(file) {
+        let backoff = 0;
+        let lastHost = '';
+        for (let attempt = 1; attempt <= settings.maxRetries && !cancelRequested; attempt++) {
+          try {
+            await politePause();
+            const { url, referer } = await resolveFileUrl(file.id);
+            try {
+              lastHost = new URL(url).hostname;
+            } catch {
+              lastHost = '';
+            }
+            const blob = await downloadBlob(
+              url,
+              (loaded, total) => ui.setCurrent(file.name, loaded, total || file.size),
+              referer,
+            );
+            // Reject truncated downloads — the manifest knows the real size.
+            if (settings.verifySize && file.size && blob.size < file.size) {
+              throw new Error(`short read ${formatBytes(blob.size)}/${formatBytes(file.size)}`);
+            }
+            return blob;
+          } catch (err) {
+            if (cancelRequested) return null;
+            if (err.rateLimited) {
+              backoff = Math.min(
+                settings.backoffMaxMs,
+                err.retryAfter || (backoff ? backoff * 2 : settings.backoffBaseMs),
+              );
+              ui.log(
+                `Rate limited on "${file.name}" — waiting ${Math.round(backoff / 1000)}s ` +
+                  `(try ${attempt}/${settings.maxRetries})`,
+              );
+              await sleep(backoff);
+            } else if (attempt < settings.maxRetries) {
+              ui.log(`Retry ${attempt}/${settings.maxRetries} for "${file.name}": ${err.message}`);
+              await sleep(settings.backoffBaseMs);
+            } else {
+              ui.log(
+                `✗ Failed "${file.name}": ${err.message}` +
+                  (lastHost ? ` — media host ${lastHost}; if blocked, add it to @connect` : ''),
+              );
+            }
+          }
+        }
+        return null;
+      }
+
+      // --- worker pool: download up to `concurrency` files at once, but pack
+      //     them one at a time (serialized) so ZIP state stays consistent. ------
+      let nextIndex = 0;
+      async function worker() {
+        while (!cancelRequested) {
+          const i = nextIndex++;
+          if (i >= files.length) break;
+          const file = files[i];
+          ui.setCurrent(file.name, 0, file.size);
+          const blob = await fetchFile(file);
+          if (cancelRequested) break;
+          if (!blob) {
+            failures++;
+            done++;
+            ui.setOverall(done, files.length, bytesDone, totalBytes);
+            continue;
+          }
+          // Serialize packing and await it — backpressure bounds in-memory blobs.
+          // The .catch is part of the chain so a single bad file can't leave
+          // packChain rejected (which would skip every later file's packOne).
+          packChain = packChain
+            .then(() => packOne(file, blob))
+            .catch((err) => {
+              failures++;
+              ui.log(`✗ Pack error "${file.name}": ${err.message}`);
+            });
+          await packChain;
+        }
+      }
+
+      const workers = Math.max(1, Math.min(8, Number(settings.concurrency) || 1));
+      await Promise.all(Array.from({ length: workers }, () => worker()));
+      await packChain.catch(() => {});
+
+      // Flush whatever remains in the final ZIP.
+      if (!cancelRequested) {
+        try {
+          await flushZip();
+        } catch (err) {
+          ui.log(`✗ Failed to build final ZIP: ${err.message}`);
+          failures++;
+        }
+      }
+
+      // Resume bookkeeping: clear on a clean full run, keep progress otherwise.
+      if (!cancelRequested && failures === 0) clearResume(albumKey);
+      else saveResume(albumKey, resume);
+
+      const summary = cancelRequested
+        ? `Cancelled — ${done}/${files.length} processed${failures ? `, ${failures} failed` : ''}.`
+        : `Done — ${done}/${files.length} files${failures ? `, ${failures} failed (re-run to retry)` : ''}.`;
+      ui.finish(summary);
+      notify('BunkerDL', summary);
+    } finally {
+      jobRunning = false;
+    }
+  }
+
+  /** Ask (or auto-decide) what to do with a file bigger than the ZIP cap. */
+  async function decideOversize(name, size, cap) {
+    if (settings.oversize === 'extend') return 'extend';
+    if (settings.oversize === 'skip') return 'skip';
+    // 'ask' — a blocking confirm is acceptable for an explicit user action.
+    const ok = window.confirm(
+      `"${name}" is ${formatBytes(size)}, larger than the ${formatBytes(cap)} ZIP cap.\n\n` +
+        `OK = put it in its own (larger) ZIP.\nCancel = skip this file.`,
+    );
+    return ok ? 'extend' : 'skip';
+  }
+
+  /**
+   * Save a Blob to disk. Default path is a temporary <a download> click; with the
+   * "useGmDownload" setting on, GM_download lets the userscript manager handle the
+   * save (no per-file dialog) — better when an album produces many ZIPs. Falls
+   * back to the <a> click if GM_download errors or is unavailable.
+   */
+  function saveBlob(blob, filename) {
+    if (settings.useGmDownload && typeof GM_download === 'function') {
+      return new Promise((resolve) => {
+        const url = URL.createObjectURL(blob);
+        const fallback = () => {
+          URL.revokeObjectURL(url);
+          triggerDownload(blob, filename);
+          resolve();
+        };
+        try {
+          GM_download({
+            url,
+            name: filename,
+            saveAs: false,
+            onload: () => {
+              URL.revokeObjectURL(url);
+              resolve();
+            },
+            onerror: fallback,
+            ontimeout: fallback,
+          });
+        } catch {
+          fallback();
+        }
+      });
+    }
+    triggerDownload(blob, filename);
+    return Promise.resolve();
+  }
+
+  /** Hand a Blob to the browser as a normal download via a temporary <a>. */
+  function triggerDownload(blob, filename) {
+    const url = URL.createObjectURL(blob);
+    const a = document.createElement('a');
+    a.href = url;
+    a.download = filename;
+    a.style.display = 'none';
+    document.body.appendChild(a);
+    a.click();
+    // Give the browser a moment to start the download before revoking.
+    setTimeout(() => {
+      a.remove();
+      URL.revokeObjectURL(url);
+    }, 60000);
+  }
+
+  /** Best-effort desktop notification (falls back silently if unavailable). */
+  function notify(title, text) {
+    try {
+      GM_notification({ title, text, silent: true, timeout: 6000 });
+    } catch {
+      /* ignore */
+    }
+  }
+
+  // -------------------------------------------------------------------------
+  //  Section 6 — progress UI panel
+  // -------------------------------------------------------------------------
+
+  function createProgressUI() {
+    // Remove a stale panel if one is somehow still around.
+    document.getElementById('bdl-panel')?.remove();
+
+    const panel = h('div', { id: 'bdl-panel', class: 'bdl-panel' });
+    const title = h('div', { class: 'bdl-title' }, 'BunkerDL');
+    const overall = h('div', { class: 'bdl-line' }, 'Preparing…');
+    const obar = h('div', { class: 'bdl-bar' }, h('i'));
+    const current = h('div', { class: 'bdl-line bdl-muted' }, '');
+    const cbar = h('div', { class: 'bdl-bar' }, h('i'));
+    const log = h('div', { class: 'bdl-log' });
+    const cancelBtn = h('button', { class: 'bdl-btn' }, 'Cancel');
+    const closeBtn = h('button', { class: 'bdl-btn bdl-ghost' }, 'Close');
+    closeBtn.style.display = 'none';
+    const actions = h('div', { class: 'bdl-actions' }, cancelBtn, closeBtn);
+
+    panel.append(title, overall, obar, current, cbar, log, actions);
+    document.body.appendChild(panel);
+
+    const setBar = (bar, pct) => {
+      bar.firstChild.style.width = `${Math.max(0, Math.min(100, pct))}%`;
+    };
+
+    let cancelCb = null;
+    cancelBtn.addEventListener('click', () => {
+      cancelBtn.disabled = true;
+      if (cancelCb) cancelCb();
+    });
+    closeBtn.addEventListener('click', () => panel.remove());
+
+    return {
+      setTitle: (t) => (title.textContent = `BunkerDL — ${t}`),
+      setOverall(done, total, bytesDone, bytesTotal) {
+        overall.textContent = `Overall: ${done}/${total} files · ${formatBytes(bytesDone)}${
+          bytesTotal ? ' / ~' + formatBytes(bytesTotal) : ''
+        }`;
+        setBar(obar, total ? (done / total) * 100 : 0);
+      },
+      setCurrent(name, loaded, total) {
+        current.textContent = total
+          ? `${name} — ${formatBytes(loaded)} / ${formatBytes(total)}`
+          : `${name}`;
+        setBar(cbar, total ? (loaded / total) * 100 : loaded /* percent passthrough for zipping */);
+      },
+      log(msg) {
+        const line = h('div', {}, msg);
+        log.appendChild(line);
+        log.scrollTop = log.scrollHeight;
+      },
+      onCancel: (cb) => (cancelCb = cb),
+      finish(msg) {
+        overall.textContent = msg;
+        current.textContent = '';
+        setBar(obar, 100);
+        setBar(cbar, 0);
+        cancelBtn.style.display = 'none';
+        closeBtn.style.display = '';
+      },
+    };
+  }
+
+  // -------------------------------------------------------------------------
+  //  Section 7 — DOM helpers + injected styling
+  // -------------------------------------------------------------------------
+
+  /** Tiny hyperscript helper: h('div', {class:'x'}, child1, 'text', …). */
+  function h(tag, props, ...children) {
+    const el = document.createElement(tag);
+    if (props) {
+      for (const [k, v] of Object.entries(props)) {
+        if (k === 'class') el.className = v;
+        else if (k === 'style' && typeof v === 'object') Object.assign(el.style, v);
+        else el.setAttribute(k, v);
+      }
+    }
+    for (const c of children) if (c != null) el.append(c.nodeType ? c : document.createTextNode(c));
+    return el;
+  }
+
+  GM_addStyle(`
+    .bdl-menu { position:absolute; z-index:2147483647; min-width:190px; background:#1e1c22;
+      color:#e6e1e9; border:1px solid #3a3742; border-radius:10px; padding:6px;
+      box-shadow:0 8px 28px rgba(0,0,0,.45); font:14px/1.4 system-ui,sans-serif; }
+    .bdl-menu button { display:block; width:100%; text-align:left; background:none; border:0;
+      color:inherit; padding:8px 10px; border-radius:7px; cursor:pointer; font:inherit; }
+    .bdl-menu button:hover { background:#332f3a; }
+    .bdl-dd { display:inline-flex; align-items:center; gap:6px; cursor:pointer; }
+    .bdl-floating { position:fixed; bottom:16px; right:16px; z-index:2147483646;
+      background:#6750a4; color:#fff; border:0; border-radius:10px; padding:10px 14px;
+      font:14px system-ui,sans-serif; cursor:pointer; box-shadow:0 4px 14px rgba(0,0,0,.3); }
+    .bdl-card-btn { display:inline-flex; align-items:center; gap:6px; margin:6px 4px 2px;
+      background:#6750a4; color:#fff; border:0; border-radius:8px; padding:6px 10px;
+      font:13px system-ui,sans-serif; cursor:pointer; }
+    .bdl-card-btn:hover, .bdl-floating:hover { filter:brightness(1.08); }
+    .bdl-panel { position:fixed; bottom:16px; right:16px; z-index:2147483647; width:340px;
+      max-width:92vw; background:#1e1c22; color:#e6e1e9; border:1px solid #3a3742;
+      border-radius:14px; padding:14px; font:13px/1.5 system-ui,sans-serif;
+      box-shadow:0 10px 30px rgba(0,0,0,.5); }
+    .bdl-title { font-weight:600; margin-bottom:8px; font-size:14px; }
+    .bdl-line { margin:4px 0; word-break:break-word; }
+    .bdl-muted { color:#a8a4ad; }
+    .bdl-bar { height:6px; background:#332f3a; border-radius:99px; overflow:hidden; margin:3px 0 8px; }
+    .bdl-bar i { display:block; height:100%; width:0; background:#6750a4; transition:width .15s; }
+    .bdl-log { max-height:120px; overflow:auto; font-size:12px; color:#a8a4ad;
+      background:#16151a; border-radius:8px; padding:6px 8px; margin:6px 0; }
+    .bdl-actions { display:flex; gap:8px; justify-content:flex-end; margin-top:4px; }
+    .bdl-btn { background:#6750a4; color:#fff; border:0; border-radius:8px; padding:6px 12px;
+      cursor:pointer; font:13px system-ui,sans-serif; }
+    .bdl-btn.bdl-ghost { background:#332f3a; }
+    .bdl-btn:disabled { opacity:.5; cursor:default; }
+  `);
+
+  /**
+   * Open a floating menu of the five download options anchored to an element.
+   * @param {Element} anchor
+   * @param {(categoryKey:string)=>void} onPick
+   */
+  function openMenu(anchor, onPick) {
+    closeMenu();
+    const menu = h('div', { class: 'bdl-menu', id: 'bdl-open-menu' });
+    for (const cat of CATEGORIES) {
+      const btn = h('button', {}, cat.label);
+      btn.addEventListener('click', (e) => {
+        e.stopPropagation();
+        closeMenu();
+        onPick(cat.key);
+      });
+      menu.appendChild(btn);
+    }
+    document.body.appendChild(menu);
+
+    const r = anchor.getBoundingClientRect();
+    menu.style.top = `${window.scrollY + r.bottom + 4}px`;
+    menu.style.left = `${window.scrollX + r.left}px`;
+
+    // Close on next outside click / Escape.
+    setTimeout(() => {
+      document.addEventListener('click', closeMenu, { once: true });
+      document.addEventListener('keydown', escClose);
+    }, 0);
+  }
+  function closeMenu() {
+    document.getElementById('bdl-open-menu')?.remove();
+    document.removeEventListener('keydown', escClose);
+  }
+  function escClose(e) {
+    if (e.key === 'Escape') closeMenu();
+  }
+
+  // -------------------------------------------------------------------------
+  //  Section 8 — page wiring (Bunkr album & balbums listings)
+  // -------------------------------------------------------------------------
+
+  const BUNKR_HOST_RE = /(?:^|\.)bunkrr?\.[a-z]{2,}$/i;
+  const BUNKR_ALBUM_RE = /\/a\/[^/?#]+/;
+
+  /** Find the page's "Advanced filters" control. Bunkr gives it `id="advToggle"`
+   *  / `class="adv-btn"` (verified live); fall back to a visible-text match so a
+   *  theme/markup change still resolves something. */
+  function findAdvancedFilters() {
+    const byId = document.getElementById('advToggle') || document.querySelector('.adv-btn');
+    if (byId) return byId;
+    for (const el of document.querySelectorAll('button, a, summary, [role="button"]')) {
+      const t = (el.textContent || '').trim().toLowerCase();
+      if (t === 'advanced filters' || t.startsWith('advanced filters')) return el;
+    }
+    return null;
+  }
+
+  /** Add the "Bulk Download" dropdown to a Bunkr album page. */
+  function setupBunkrAlbum() {
+    if (document.getElementById('bdl-album-trigger')) return; // already added
+
+    const onPick = async (key) => {
+      // Fetch the album's advanced view (the complete manifest) in the
+      // background, preferring a live window.albumFiles if we're already on it.
+      notify('BunkerDL', 'Loading the album’s full file list…');
+      try {
+        const album = await fetchAlbum(location.href, true);
+        if (!album.items.length) {
+          notify('BunkerDL', 'Could not read this album’s file list. Try reloading the page.');
+          return;
+        }
+        await runJob(album, key);
+      } catch (err) {
+        notify('BunkerDL', `Could not load album: ${err.message}`);
+      }
+    };
+
+    const anchor = findAdvancedFilters();
+    if (anchor) {
+      // Mimic the site control's styling by copying its classes, then add ours.
+      const trigger = h(
+        'button',
+        { id: 'bdl-album-trigger', class: `${anchor.className} bdl-dd` },
+        '⬇ Bulk Download ▾',
+      );
+      trigger.style.marginLeft = '8px';
+      trigger.addEventListener('click', (e) => {
+        e.preventDefault();
+        e.stopPropagation();
+        openMenu(trigger, onPick);
+      });
+      anchor.insertAdjacentElement('afterend', trigger);
+    } else {
+      // Fallback: a floating button so the feature still works on theme changes.
+      const trigger = h(
+        'button',
+        { id: 'bdl-album-trigger', class: 'bdl-floating' },
+        '⬇ Bunkr Bulk Download ▾',
+      );
+      trigger.addEventListener('click', (e) => {
+        e.stopPropagation();
+        openMenu(trigger, onPick);
+      });
+      document.body.appendChild(trigger);
+    }
+  }
+
+  /** Add a "Download" dropdown under each Bunkr-album card on a balbums page. */
+  function setupBalbumsCards() {
+    const links = document.querySelectorAll('a[href*="/a/"]');
+    for (const link of links) {
+      let url;
+      try {
+        url = new URL(link.href, location.href);
+      } catch {
+        continue;
+      }
+      if (!BUNKR_HOST_RE.test(url.hostname) || !BUNKR_ALBUM_RE.test(url.pathname)) continue;
+
+      // Dedupe per-link (cards can share a container, so a per-card guard would
+      // wrongly button only the first album in that container).
+      if (link.dataset.bdlDone) continue;
+      link.dataset.bdlDone = '1';
+
+      const btn = h('button', { class: 'bdl-card-btn' }, '⬇ Download ▾');
+      btn.dataset.bunkr = url.href;
+      btn.addEventListener('click', (e) => {
+        e.preventDefault();
+        e.stopPropagation();
+        openMenu(btn, async (key) => {
+          notify('BunkerDL', 'Fetching album file list…');
+          try {
+            const album = await fetchAlbum(url.href, false);
+            if (!album.items.length) {
+              notify('BunkerDL', 'No files found in that album (it may be private or moved).');
+              return;
+            }
+            await runJob(album, key);
+          } catch (err) {
+            notify('BunkerDL', `Could not load album: ${err.message}`);
+          }
+        });
+      });
+
+      // Place the button right after the album link (i.e. under its thumbnail).
+      link.insertAdjacentElement('afterend', btn);
+    }
+  }
+
+  /** Add a download button to a single Bunkr file page (/f/ /v/ /i/ /d/). The
+   *  file's numeric id is on a `data-file-id` attribute (verified live). */
+  function setupBunkrFile() {
+    if (document.getElementById('bdl-file-trigger')) return;
+    const idEl = document.querySelector('[data-file-id]');
+    const fileId = idEl && idEl.getAttribute('data-file-id');
+    if (!fileId) return; // page not ready / not a recognisable file page
+
+    const trigger = h(
+      'button',
+      { id: 'bdl-file-trigger', class: 'bdl-floating' },
+      '⬇ BunkerDL — Download',
+    );
+    trigger.addEventListener('click', async (e) => {
+      e.preventDefault();
+      e.stopPropagation();
+      if (jobRunning) return notify('BunkerDL', 'A download is already running.');
+      trigger.disabled = true;
+      try {
+        await downloadSingleFile(fileId);
+      } catch (err) {
+        notify('BunkerDL', `Download failed: ${err.message}`);
+      } finally {
+        trigger.disabled = false;
+      }
+    });
+    document.body.appendChild(trigger);
+  }
+
+  /** Resolve + download one Bunkr file by id and save it directly (no ZIP). */
+  async function downloadSingleFile(fileId) {
+    const ui = createProgressUI();
+    ui.onCancel(() => {
+      if (activeRequest && activeRequest.abort) activeRequest.abort();
+    });
+    ui.setOverall(0, 1, 0, 0);
+    const { url, referer } = await resolveFileUrl(fileId);
+    // Derive a readable filename from the resolved URL (decoding +/%20/%xx).
+    let name = '';
+    try {
+      name = decodeFileName(new URL(url).pathname.split('/').pop() || '');
+    } catch {
+      name = '';
+    }
+    ui.setTitle(name || `file ${fileId}`);
+    const blob = await downloadBlob(
+      url,
+      (loaded, total) => ui.setCurrent(name || 'file', loaded, total),
+      referer,
+    );
+    await saveBlob(blob, sanitizeFilename(name || `bunkr-${fileId}`));
+    ui.setOverall(1, 1, blob.size, blob.size);
+    ui.finish(`Saved ${name || 'file'} (${formatBytes(blob.size)}).`);
+    notify('BunkerDL', `Saved ${name || 'file'}.`);
+  }
+
+  // -------------------------------------------------------------------------
+  //  Section 9 — settings menu (userscript-manager command palette)
+  // -------------------------------------------------------------------------
+
+  function registerMenu() {
+    const num = (label, key, unit) => {
+      GM_registerMenuCommand(`${label} (current: ${settings[key]}${unit || ''})`, () => {
+        const v = window.prompt(`${label}:`, String(settings[key]));
+        if (v == null) return;
+        const n = Number(v);
+        if (!Number.isFinite(n) || n < 0)
+          return notify('BunkerDL', 'Please enter a non-negative number.');
+        saveSetting(key, n);
+        notify('BunkerDL', `${label} set to ${n}${unit || ''}. Reopen the menu to see it.`);
+      });
+    };
+    const toggle = (label, key, onText, offText) => {
+      GM_registerMenuCommand(`${label} (current: ${settings[key] ? 'on' : 'off'})`, () => {
+        saveSetting(key, !settings[key]);
+        notify('BunkerDL', `${label}: ${settings[key] ? onText || 'on' : offText || 'off'}.`);
+      });
+    };
+    num('Max ZIP size', 'maxZipMB', ' MiB');
+    num('Delay between files', 'delayMs', ' ms');
+    num('Delay jitter', 'jitterMs', ' ms');
+    num('Max retries per file', 'maxRetries', '');
+    num('Parallel downloads', 'concurrency', '');
+
+    GM_registerMenuCommand(`Oversize file handling (current: ${settings.oversize})`, () => {
+      const v = window.prompt('Oversize handling — "ask", "extend", or "skip":', settings.oversize);
+      if (v && ['ask', 'extend', 'skip'].includes(v.trim())) saveSetting('oversize', v.trim());
+    });
+    GM_registerMenuCommand(`ZIP bundling (current: ${settings.zip ? 'on' : 'off'})`, () => {
+      saveSetting('zip', !settings.zip);
+      notify(
+        'BunkerDL',
+        `ZIP bundling ${settings.zip ? 'enabled' : 'disabled (files saved individually)'}.`,
+      );
+    });
+    GM_registerMenuCommand(`Compression (current: ${settings.compression})`, () => {
+      saveSetting('compression', settings.compression === 'STORE' ? 'DEFLATE' : 'STORE');
+      notify('BunkerDL', `Compression set to ${settings.compression}.`);
+    });
+    toggle('Pre-flight confirmation', 'confirm');
+    toggle('Verify file sizes', 'verifySize');
+    toggle('Resume support', 'resume');
+    toggle(
+      'Save ZIPs via GM_download',
+      'useGmDownload',
+      'on (manager handles saving)',
+      'off (browser <a> download)',
+    );
+    GM_registerMenuCommand('Clear resume data (all albums)', () => {
+      const n = clearAllResume();
+      notify('BunkerDL', `Cleared resume data for ${n} album(s).`);
+    });
+    GM_registerMenuCommand('Reset BunkerDL settings to defaults', () => {
+      for (const k of Object.keys(DEFAULTS)) saveSetting(k, DEFAULTS[k]);
+      notify('BunkerDL', 'Settings reset to defaults.');
+    });
+  }
+
+  // -------------------------------------------------------------------------
+  //  Section 10 — bootstrap
+  // -------------------------------------------------------------------------
+
+  function boot() {
+    registerMenu();
+
+    // balbums listing pages: add per-card buttons (cards also load via scroll).
+    if (/(^|\.)balbums\.st$/i.test(location.hostname)) {
+      setupBalbumsCards();
+      let pending = null;
+      const obs = new MutationObserver(() => {
+        clearTimeout(pending);
+        pending = setTimeout(setupBalbumsCards, 300);
+      });
+      obs.observe(document.body, { childList: true, subtree: true });
+      return;
+    }
+
+    // Bunkr pages: act only on album (/a/) and file (/f//v//i//d/) pages. The
+    // broad @match domains can land us on other pages, so path-gate here (the
+    // @include regex is already path-scoped). The toolbar can render a touch
+    // after document-idle, so retry the injection briefly until it lands.
+    const path = location.pathname;
+    const setup = /^\/a\//.test(path)
+      ? { fn: setupBunkrAlbum, id: 'bdl-album-trigger' }
+      : /^\/[fvid]\//.test(path)
+        ? { fn: setupBunkrFile, id: 'bdl-file-trigger' }
+        : null;
+    if (!setup) return;
+
+    let tries = 0;
+    const tick = setInterval(() => {
+      setup.fn();
+      if (document.getElementById(setup.id) || ++tries > 20) clearInterval(tick);
+    }, 400);
+  }
+
+  boot();
+})();

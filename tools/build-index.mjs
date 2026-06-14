@@ -8,7 +8,13 @@
 // SPDX-License-Identifier: GPL-3.0-or-later
 
 import {
-  readdirSync, statSync, mkdirSync, rmSync, cpSync, writeFileSync, existsSync,
+  readdirSync,
+  statSync,
+  mkdirSync,
+  rmSync,
+  cpSync,
+  writeFileSync,
+  existsSync,
 } from 'node:fs';
 import { join, dirname, basename } from 'node:path';
 import { fileURLToPath } from 'node:url';
@@ -22,9 +28,11 @@ const SITE_DIR = join(ROOT, 'site');
 const PAGES_BASE = 'https://skriptey.github.io/Userscripts';
 const REPO_URL = 'https://github.com/Skriptey/Userscripts';
 
-const escapeHtml = (s) => String(s).replace(/[&<>"']/g, (c) => (
-  { '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' }[c]
-));
+const escapeHtml = (s) =>
+  String(s).replace(
+    /[&<>"']/g,
+    (c) => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' })[c],
+  );
 
 function findScripts() {
   if (!existsSync(SCRIPTS_DIR)) return [];
@@ -35,10 +43,18 @@ function findScripts() {
     const preferred = join(dir, `${slug}.user.js`);
     const file = existsSync(preferred)
       ? preferred
-      : readdirSync(dir).filter((f) => f.endsWith('.user.js')).map((f) => join(dir, f))[0];
+      : readdirSync(dir)
+          .filter((f) => f.endsWith('.user.js'))
+          .map((f) => join(dir, f))[0];
     if (!file) continue; // folder without a userscript — skip silently
-    const { meta } = parseFile(file);
-    out.push({ slug, dir, file: basename(file), meta });
+    // A malformed/WIP script must not crash the whole index; `validate` is the
+    // strict gate that fails CI on bad metadata.
+    try {
+      const { meta } = parseFile(file);
+      out.push({ slug, dir, file: basename(file), meta });
+    } catch (err) {
+      console.warn(`⚠ skipping ${slug}: ${err.message}`);
+    }
   }
   return out;
 }

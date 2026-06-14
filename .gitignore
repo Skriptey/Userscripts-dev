@@ -8,6 +8,11 @@ node_modules/
 # as a Pages artifact, and never committed.
 /site/
 
+# ── Wiki working copy ────────────────────────────────────────
+# docs/wiki/ holds the wiki SOURCE (committed). A local clone of the separate
+# wiki repo (for publishing — see docs/README.md) must not be tracked here.
+/Userscripts.wiki/
+
 # ── Logs & caches ────────────────────────────────────────────
 *.log
 npm-debug.log*

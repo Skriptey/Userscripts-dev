@@ -6,14 +6,30 @@ import { readFileSync } from 'node:fs';
 
 /** Metadata keys that legitimately repeat and should collect into arrays. */
 const MULTI_KEYS = new Set([
-  'match', 'include', 'exclude', 'exclude-match', 'require', 'resource',
-  'grant', 'connect', 'antifeature', 'compatible', 'incompatible',
+  'match',
+  'include',
+  'exclude',
+  'exclude-match',
+  'require',
+  'resource',
+  'grant',
+  'connect',
+  'antifeature',
+  'compatible',
+  'incompatible',
 ]);
 
 /** Keys every script in this collection must declare. */
 export const REQUIRED_KEYS = [
-  'name', 'namespace', 'version', 'description', 'author',
-  'license', 'grant', 'downloadURL', 'updateURL',
+  'name',
+  'namespace',
+  'version',
+  'description',
+  'author',
+  'license',
+  'grant',
+  'downloadURL',
+  'updateURL',
 ];
 
 /** A script must target something: at least one of these. */
