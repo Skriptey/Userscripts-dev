@@ -10,3 +10,4 @@ facts only; never secrets, tokens, or private notes.
 - [Project setup & stack](project-setup.md) — structure, plain-JS decision, GPL-3.0, Pages distribution, security stack, pinned action versions
 - [Claude in-repo convention](claude-in-repo-convention.md) — Claude context + memory live in `.claude/`, committed; public-repo caveat
 - [Bunkr download mechanism](bunkr-download-mechanism.md) — how BunkerDL resolves Bunkr files (advanced-view manifest + apidl \_001_v2 + XOR + get.bunkrr.su referer); verified live; read before fixing BunkerDL
+- [ITAM Enhancer mechanism](itam-enhancer-mechanism.md) — how ITAMenhancer reads Apple Music (MusicKit dev token + optional Media-User-Token + amp-api); verified live; read before fixing ITAMenhancer

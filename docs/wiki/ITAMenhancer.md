@@ -1,0 +1,58 @@
+# ITAM Enhancer
+
+**iTunes / Apple Music Enhancer.** On [music.apple.com](https://music.apple.com)
+album, song and music-video pages it surfaces what the web player already knows
+but hides: **audio formats**, the **barcode (UPC)**, and **per-track ISRCs** —
+with one-click copy and a [MagicISRC](https://magicisrc.kepstin.ca/) link.
+
+- **Install:** <https://skriptey.github.io/Userscripts/ITAMenhancer/ITAMenhancer.user.js>
+- **Source & README:** [`scripts/ITAMenhancer/`](https://github.com/Skriptey/Userscripts/tree/main/scripts/ITAMenhancer)
+
+## Quick start
+
+1. Install [Tampermonkey](https://www.tampermonkey.net/) or
+   [Violentmonkey](https://violentmonkey.github.io/), then install ITAM Enhancer.
+2. Open any Apple Music album. Format badges appear near the title, and a floating
+   **ITAM ▾** button (bottom-right) opens the full details panel. No login or
+   setup required.
+
+## Features
+
+- **Format badges** — Lossless / Hi-Res Lossless / Dolby Atmos / Spatial Audio,
+  inline near the title and in the panel.
+- **Barcode (UPC)** and **per-track ISRCs**, in a clean table.
+- **One-click copy** — barcode, a single ISRC (click it), all ISRCs, or the whole
+  record as JSON.
+- **MagicISRC** submit link for the album's ISRCs.
+- Works on **album / song / music-video** pages, every storefront, and follows
+  Apple Music's single-page navigation.
+
+## Settings
+
+Userscript-manager menu (toolbar icon, on an Apple Music page):
+
+| Setting                        | Default            | Notes                                             |
+| ------------------------------ | ------------------ | ------------------------------------------------- |
+| Show audio formats             | on                 | Master toggle for format badges (inline + panel). |
+| Show barcodes (UPC) & ISRCs    | on                 | Master toggle for barcode + ISRC section.         |
+| Inline format badges           | on                 | Sub-option of _Show audio formats_.               |
+| Locale override                | storefront default | API locale, e.g. `en-US`.                         |
+| Clear cached Apple Music token | —                  | Re-captured on next use.                          |
+
+Each feature set toggles independently from the manager's menu; the panel shows
+only the enabled sets.
+
+## Tokens (FYI)
+
+ITAM Enhancer reuses the Apple Music web player's **own** tokens — you never log
+in or paste anything:
+
+- a **developer token** (always needed; captured from MusicKit or the app bundle,
+  cached by its expiry), and
+- your **Music-User-Token** **only if you're already logged in** (sent alongside
+  so library/region-gated content resolves). Logged out → anonymous catalog,
+  which already has formats, UPC and ISRCs.
+
+See the per-script
+[README](https://github.com/Skriptey/Userscripts/blob/main/scripts/ITAMenhancer/README.md)
+for the technical details and attribution.

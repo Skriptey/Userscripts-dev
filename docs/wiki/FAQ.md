@@ -20,6 +20,30 @@ auto-updates it. The version bumps on every change.
 
 ---
 
+## ITAM Enhancer
+
+**Q. Do I need to log into Apple Music?**
+No. It reuses the web player's own developer token (captured from the page), so
+anonymous catalog data — formats, barcode, ISRCs — works logged out. If you _are_
+logged in, your Music-User-Token is sent too, so library/region-gated items also
+resolve. You never paste or enter anything.
+
+**Q. Where do the format badges / barcode / ISRCs come from?**
+One call to Apple's catalog API returns `audioTraits` (formats), `upc` (barcode)
+and per-track `isrc` — the same data the player has, just surfaced.
+
+**Q. The badges didn't appear on an album.**
+Apple Music's layout class names change often, so inline badge placement is
+best-effort. The floating **ITAM ▾** button always opens the panel with formats,
+barcode and ISRCs regardless. You can also toggle "Auto format badges" off.
+
+**Q. It says it couldn't get the token.**
+Reload the page (the player must have initialised). If it persists, use the
+menu's "Clear cached Apple Music token". Apple occasionally moves the token —
+see the maintainer notes in the README.
+
+---
+
 ## BunkerDL
 
 **Q. Is this legal? Should I use it?**
