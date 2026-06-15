@@ -7,11 +7,6 @@
 // @license      GPL-3.0-or-later
 // @match        https://balbums.st/*
 // @match        https://www.balbums.st/*
-// Bunkr spans ~20 rotating TLDs, which a @match pattern can't wildcard, so the
-// @include regex below is the real Bunkr matcher (covers every TLD + subdomain,
-// album /a/ and file /f//v//i//d/ pages). The explicit @match lines are a
-// fallback for managers that down-rank @include; boot() path-checks before
-// injecting, so matching a whole domain is harmless.
 // @match        https://bunkr.cr/*
 // @match        https://bunkr.ru/*
 // @match        https://bunkr.si/*
@@ -126,6 +121,14 @@
 //  cards. If Bunkr moves media to a new CDN domain, downloads will fail and the
 //  progress log prints the blocked host so it can be added here (and reported).
 //  See scripts/BunkrDL/README.md → "Security & permissions".
+//
+//  TARGETING — Bunkr spans ~20 rotating TLDs, which a @match pattern can't
+//  wildcard, so the @include regex is the real Bunkr matcher (every TLD +
+//  subdomain, album /a/ and file /f//v//i//d/ pages). The explicit @match lines
+//  are a fallback for managers that down-rank @include; boot() path-checks
+//  before injecting, so matching a whole domain is harmless. (This note lives
+//  OUTSIDE the metadata block on purpose — a "// @…" line inside it would be
+//  parsed as a real directive.)
 //
 //  CONFIGURATION — open your userscript manager's menu for BunkrDL to set the
 //  max ZIP size, request delay/jitter, retries, parallel downloads, oversize-file
