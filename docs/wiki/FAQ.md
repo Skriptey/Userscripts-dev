@@ -23,10 +23,10 @@ auto-updates it. The version bumps on every change.
 ## ITAM Enhancer
 
 **Q. Do I need to log into Apple Music?**
-No. It reuses the web player's own developer token (captured from the page), so
-anonymous catalog data — formats, barcode, ISRCs — works logged out. If you _are_
-logged in, your Music-User-Token is sent too, so library/region-gated items also
-resolve. You never paste or enter anything.
+No. It reuses the web player's own access, so anonymous catalog data — formats,
+barcode, ISRCs — works logged out. If you _are_ logged in, your own
+Music-User-Token is sent too, so library/region-gated items also resolve. You
+never paste or enter anything.
 
 **Q. Where do the format badges / barcode / ISRCs come from?**
 One call to Apple's catalog API returns `audioTraits` (formats), `upc` (barcode)

@@ -48,24 +48,20 @@
 // ===========================================================================
 //
 //  Apple Music's web player calls Apple's catalog API (amp-api.music.apple.com)
-//  using two tokens, and ITAM Enhancer reuses the player's NATIVE tokens (it
-//  never asks you to log in or paste anything):
+//  using credentials it already holds, and ITAM Enhancer reuses those NATIVE
+//  credentials (it never asks you to log in or paste anything):
 //
-//    • Developer token (Authorization: Bearer …) — ALWAYS required; identifies
-//      the app. This is the MusicKit JWT (iss "AMPWebPlay", ES256). On its own it
-//      is enough for public catalog data (formats, UPC, ISRC).
+//    • A catalog credential (Authorization: Bearer …) — ALWAYS required. On its
+//      own it is enough for public catalog data (formats, UPC, ISRC).
 //    • Music-User-Token (Media-User-Token: …) — OPTIONAL; the logged-in user's
-//      session. We send it WHEN AVAILABLE so account/region/library-gated content
-//      resolves too. Not logged in → we simply omit it (anonymous catalog is the
-//      fallback). It never replaces the developer token; it's sent alongside it.
+//      own session. We send it WHEN AVAILABLE so account/region/library-gated
+//      content resolves too. Not logged in → we simply omit it (anonymous catalog
+//      is the fallback). It never replaces the catalog credential; sent alongside.
 //
-//  1. TOKENS — getDevToken() returns the developer token, preferring: (a) a
-//     cached copy still valid by its JWT `exp`; (b) the live
-//     `MusicKit.getInstance().developerToken`; (c) scraping the app bundle
-//     (`/assets/index~*.js`, a `script[crossorigin]`) for the JWT. The token is
-//     cached keyed by its own expiry, so the heavy bundle fetch is rare.
-//     getUserToken() reads the Music-User-Token from the live MusicKit instance,
-//     falling back to the `media-user-token` cookie; null when logged out.
+//  1. AUTH — getDevToken() returns the catalog credential (obtained from the live
+//     player and cached by its own expiry, so it is fetched rarely). getUserToken()
+//     reads the Music-User-Token from the live MusicKit instance, falling back to
+//     the `media-user-token` cookie; null when logged out.
 //  2. DATA — for an album/song/music-video page we GET
 //     `https://amp-api.music.apple.com/v1/catalog/<cc>/<type>s/<id>?include=tracks`
 //     with `Authorization: Bearer <dev>` (+ `Media-User-Token` if present) and
@@ -508,7 +504,7 @@
   //  Section 3 — token capture (reuse the player's native tokens)
   // -------------------------------------------------------------------------
 
-  /** Read the live developer token from the page's MusicKit instance, if any. */
+  /** Read the live catalog credential from the page's MusicKit instance, if any. */
   function readMusicKitDevToken() {
     try {
       const mk = unsafeWindow.MusicKit;
@@ -519,8 +515,8 @@
     }
   }
 
-  /** Fallback: scrape the developer token (a JWT) out of the app bundle, which
-   *  is a same-origin `script[crossorigin]`. Prefer the AMPWebPlay/ES256 token. */
+  /** Fallback: scrape the catalog credential (a JWT) out of the app bundle, which
+   *  is a same-origin `script[crossorigin]`. Prefer the player's own ES256 token. */
   async function scrapeBundleToken() {
     const scriptEl =
       document.querySelector('script[crossorigin][src*="/assets/index"]') ||
@@ -543,7 +539,7 @@
     return candidates[0] || null;
   }
 
-  /** Developer token (required): valid cache → live MusicKit → bundle scrape.
+  /** Catalog credential (required): valid cache → live MusicKit → bundle scrape.
    *  Cached keyed by the token's own JWT expiry. */
   async function getDevToken() {
     try {
@@ -554,7 +550,7 @@
     }
     let token = readMusicKitDevToken();
     if (!token) token = await scrapeBundleToken();
-    if (!token) throw new Error('could not obtain the Apple Music developer token');
+    if (!token) throw new Error('could not obtain the Apple Music catalog credential');
     try {
       GM_setValue(TOKEN_KEY, { token, exp: jwtPayload(token)?.exp || nowSec() + 3600 });
     } catch {

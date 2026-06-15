@@ -58,14 +58,14 @@ only the enabled sets.
 
 ## Tokens (FYI)
 
-ITAM Enhancer reuses the Apple Music web player's **own** tokens — you never log
+ITAM Enhancer reuses the Apple Music web player's **own** access — you never log
 in or paste anything:
 
-- a **developer token** (always needed; captured from MusicKit or the app bundle,
-  cached by its expiry), and
-- your **Music-User-Token** **only if you're already logged in** (sent alongside
-  so library/region-gated content resolves). Logged out → anonymous catalog,
-  which already has formats, UPC and ISRCs.
+- a **catalog credential** the player already holds (always needed; obtained from
+  the live player and cached, so it's fetched rarely), and
+- your **Music-User-Token** **only if you're already logged in** (your own
+  session, sent alongside so library/region-gated content resolves). Logged out →
+  anonymous catalog, which already has formats, UPC and ISRCs.
 
 See the per-script
 [README](https://github.com/Skriptey/Userscripts/blob/main/scripts/ITAMenhancer/README.md)

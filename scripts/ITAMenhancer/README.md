@@ -60,7 +60,7 @@ Open your userscript manager's menu (its toolbar icon, on an Apple Music page):
 | Download cover art button      | `on`               | The **Download cover art** header/panel control (static + animated dropdown).   |
 | Animated cover-art resolution  | `L`                | Cycle **L** (1080) → **XL** (2160) → **Max** (highest). XL/Max are very large.  |
 | Locale override                | storefront default | Apple Music locale (e.g. `en-US`, `ja-JP`) for the API.                         |
-| Clear cached Apple Music token | —                  | Forget the cached developer token (re-captured on next use).                    |
+| Clear cached Apple Music token | —                  | Forget the cached catalog credential (re-captured on next use).                 |
 
 Each feature set can be turned on/off independently from the userscript manager's
 menu; the panel and badges render only the enabled sets.
@@ -71,16 +71,15 @@ Verified live against `amp-api` on 2026-06-15. Apple Music's web player calls
 Apple's catalog API with **two** tokens, and ITAM Enhancer reuses the player's
 **native** tokens — you never log in or paste anything:
 
-- **Developer token** (`Authorization: Bearer …`) — always required (identifies
-  the app); the MusicKit JWT (`iss: AMPWebPlay`, ES256). Captured from a valid
-  cache → the live `MusicKit.getInstance().developerToken` → failing that, by
-  scraping the app bundle (`/assets/index~*.js`, a `script[crossorigin]`). Cached
-  keyed by its own JWT `exp`, so the heavy bundle fetch is rare.
-- **Music-User-Token** (`Media-User-Token: …`) — optional; the logged-in user's
-  session, read from the MusicKit instance (cookie fallback) and sent **when
+- **Catalog credential** (`Authorization: Bearer …`) — always required for any
+  catalog read. It's the credential the web player itself already holds; ITAM
+  Enhancer obtains it from the live player and caches it by its own expiry, so it
+  is fetched rarely (`getDevToken()`).
+- **Music-User-Token** (`Media-User-Token: …`) — optional; the **logged-in user's
+  own** session, read from the MusicKit instance (cookie fallback) and sent **when
   available** so account/region/library-gated content resolves. Logged out →
-  omitted (anonymous catalog is the fallback). It never replaces the developer
-  token; it rides alongside it.
+  omitted (anonymous catalog is the fallback). It never replaces the catalog
+  credential; it rides alongside it.
 
 One request returns everything:
 `GET https://amp-api.music.apple.com/v1/catalog/<cc>/<type>s/<id>?include=tracks&extend=editorialVideo`
@@ -125,7 +124,7 @@ reused):
   cover-art ZIP. No remote code is fetched at runtime.
 - **No data exfiltration / no unsafe DOM:** the captured tokens are sent only to
   Apple's own API; all UI is built with `textContent` (no `innerHTML`). The
-  developer token is cached locally (GM storage); the user token is read per
+  catalog credential is cached locally (GM storage); the user token is read per
   session and never stored. Cover art (static and animated) is downloaded straight
   to the user's machine; nothing is sent to any third party.
 
