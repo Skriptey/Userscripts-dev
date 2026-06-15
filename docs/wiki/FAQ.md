@@ -37,6 +37,23 @@ Apple Music's layout class names change often, so inline badge placement is
 best-effort. The floating **ITAM ▾** button always opens the panel with formats,
 barcode and ISRCs regardless. You can also toggle "Auto format badges" off.
 
+**Q. Where are the new Barcode / Cover art / Harmony buttons?**
+On an album page they appear as a small button row in the header, just after the
+format badges: **Barcode & ISRCs**, **Download cover art**, and **Harmony ↗**.
+The same actions are also in the **ITAM ▾** panel. Each can be turned off
+individually from your userscript manager's menu.
+
+**Q. What does the Harmony button do?**
+It opens a [Harmony](https://harmony.pulsewidth.org.uk/) release lookup for the
+album across multiple services (MusicBrainz, Deezer, iTunes, Spotify, Tidal,
+Qobuz, Beatport, Discogs), with the album's barcode (UPC) pre-filled for a
+stronger match. Toggle it with "Integrate Harmony lookup".
+
+**Q. What quality is the downloaded cover art?**
+The highest resolution Apple exposes for that album (the artwork's native
+dimensions), saved as `<artist> - <album>_cover.jpg`. _(Animated/motion artwork
+download is planned.)_
+
 **Q. It says it couldn't get the token.**
 Reload the page (the player must have initialised). If it persists, use the
 menu's "Clear cached Apple Music token". Apple occasionally moves the token —
