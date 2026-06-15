@@ -18,10 +18,12 @@ happens here. A separate **PUBLIC** repo, **`Skriptey/Userscripts`**, is a
 edit the public repo directly.
 
 - On every push to `main`, [`.github/workflows/publish.yml`](.github/workflows/publish.yml)
-  copies this repo's tracked tree to the public repo, **authored and pushed as
-  `KodeerderMannetjie`** via an SSH deploy key (repo secret `SITE_DEPLOY_KEY`;
-  its public half is a write-enabled Deploy key on the public repo). The public
-  footprint never shows this repo's authors or history.
+  copies this repo's tracked tree to the public repo, **authored as
+  `KodeerderMannetjie`** and pushed with a **short-lived GitHub App token**
+  (secrets `PUBLISHER_APP_ID` + `PUBLISHER_APP_PRIVATE_KEY`; the App has
+  Contents:write on the public repo only). No long-lived credential is stored —
+  the org disables deploy keys in favour of Apps. The public footprint never
+  shows this repo's authors or history.
 - The mirror differs from this repo: `.github/CODEOWNERS` is rewritten to drop
   non-public members; dev-only paths are removed (`publish.yml`,
   `dependabot.yml`, the **entire `.claude/` directory**); and any private script

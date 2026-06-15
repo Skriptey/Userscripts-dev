@@ -15,12 +15,14 @@ member off the public record while keeping install URLs identical.
 
 **Publish pipeline:** [`.github/workflows/publish.yml`](../../.github/workflows/publish.yml)
 runs on every push to `main` here, copies the tracked tree to the public repo,
-and commits+pushes it **as KodeerderMannetjie** via an SSH deploy key (repo
-secret `SITE_DEPLOY_KEY`; public half = write-enabled Deploy key on the public
-repo). Mirror transforms: rewrite `.github/CODEOWNERS` to drop non-public
-members; remove `publish.yml`, `dependabot.yml`, and all of `.claude/`; strip any
-[[private-scripts]] folder. The deploy-key push triggers the public repo's
-`pages.yml`, which rebuilds Pages.
+and commits it **as KodeerderMannetjie**, pushing with a **short-lived GitHub App
+token** (secrets `PUBLISHER_APP_ID` + `PUBLISHER_APP_PRIVATE_KEY`; App has
+Contents:write on the public repo only). Deploy keys are **disabled org-wide** by
+Skriptey policy (Apps preferred — ephemeral tokens beat a static key), so we use
+an App, not a deploy key or PAT. Mirror transforms: rewrite `.github/CODEOWNERS`
+to drop non-public members; remove `publish.yml`, `dependabot.yml`, and all of
+`.claude/`; strip any [[private-scripts]] folder. The push triggers the public
+repo's `pages.yml`, which rebuilds Pages.
 
 **Accounts/identity:** public footprint = **KodeerderMannetjie** only. The other
 member (**not named in the public mirror**) is hidden by the split. gh CLI: keep

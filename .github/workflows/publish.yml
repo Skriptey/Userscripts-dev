@@ -3,17 +3,20 @@
 # This repository (Userscripts-dev) is PRIVATE — day-to-day development happens
 # here. The PUBLIC repository Skriptey/Userscripts is a generated mirror that
 # serves the install index (GitHub Pages) and hosts issues. On every push to
-# main, this workflow copies the tracked tree to the public repo, authored and
-# pushed as KodeerderMannetjie via an SSH deploy key — so the public footprint
-# never shows the private repo's authors.
+# main, this workflow copies the tracked tree to the public repo, authored as
+# KodeerderMannetjie and pushed with a short-lived GitHub App token — so the
+# public footprint never shows this repo's authors, and no long-lived
+# credential is ever stored (the org disables deploy keys in favour of Apps).
 #
 # Differences applied to the public mirror:
 #   - .github/CODEOWNERS is rewritten to drop non-public org members
-#   - dev-only files (this workflow, Dependabot config) are removed
+#   - dev-only paths are removed (this workflow, Dependabot config, .claude/)
+#   - any script folder carrying a .privatescript marker is stripped
 #
-# Setup (one time): add the deploy key's PRIVATE half as the repo secret
-# SITE_DEPLOY_KEY here, and its PUBLIC half as a write-enabled Deploy key on
-# Skriptey/Userscripts. Until the secret exists, this workflow no-ops.
+# Setup (one time): create a GitHub App (Contents: write) installed on the
+# public repo, then add its App ID and private key here as the repo secrets
+# PUBLISHER_APP_ID and PUBLISHER_APP_PRIVATE_KEY. Until both exist, this
+# workflow no-ops.
 name: Publish to public site
 
 on:
@@ -33,38 +36,41 @@ jobs:
     name: Mirror to public repo
     runs-on: ubuntu-latest
     steps:
-      # Skip cleanly (not fail) when the deploy key hasn't been configured yet.
-      - name: Gate on deploy key
+      # Skip cleanly (not fail) when the App credentials haven't been added yet.
+      - name: Gate on publisher credentials
         id: gate
         env:
-          KEY: ${{ secrets.SITE_DEPLOY_KEY }}
+          APP_ID: ${{ secrets.PUBLISHER_APP_ID }}
+          APP_KEY: ${{ secrets.PUBLISHER_APP_PRIVATE_KEY }}
         run: |
-          if [ -z "$KEY" ]; then
-            echo "::notice::SITE_DEPLOY_KEY not configured — skipping publish."
+          if [ -z "$APP_ID" ] || [ -z "$APP_KEY" ]; then
+            echo "::notice::Publisher App credentials not configured — skipping publish."
             echo "ok=false" >> "$GITHUB_OUTPUT"
           else
             echo "ok=true" >> "$GITHUB_OUTPUT"
           fi
 
+      # Mint a short-lived installation token scoped to the public repo only.
+      - name: Generate App token
+        id: app-token
+        if: steps.gate.outputs.ok == 'true'
+        uses: actions/create-github-app-token@v1
+        with:
+          app-id: ${{ secrets.PUBLISHER_APP_ID }}
+          private-key: ${{ secrets.PUBLISHER_APP_PRIVATE_KEY }}
+          owner: Skriptey
+          repositories: Userscripts
+
       - name: Checkout dev repo
         if: steps.gate.outputs.ok == 'true'
         uses: actions/checkout@v4
 
-      - name: Install SSH deploy key
-        if: steps.gate.outputs.ok == 'true'
-        env:
-          KEY: ${{ secrets.SITE_DEPLOY_KEY }}
-        run: |
-          mkdir -p "$HOME/.ssh"
-          echo "$KEY" > "$HOME/.ssh/deploy_key"
-          chmod 600 "$HOME/.ssh/deploy_key"
-          ssh-keyscan github.com >> "$HOME/.ssh/known_hosts" 2>/dev/null
-
       - name: Mirror tracked tree to public repo
         if: steps.gate.outputs.ok == 'true'
+        env:
+          GH_TOKEN: ${{ steps.app-token.outputs.token }}
         run: |
           set -euo pipefail
-          export GIT_SSH_COMMAND="ssh -i $HOME/.ssh/deploy_key -o IdentitiesOnly=yes -o UserKnownHostsFile=$HOME/.ssh/known_hosts"
 
           # 1) Export this repo's tracked files (no .git, no untracked/ignored).
           rm -rf /tmp/devtree && mkdir -p /tmp/devtree
@@ -89,7 +95,7 @@ jobs:
           fi
 
           # 3) Clone the public repo and replace its content with the dev tree.
-          git clone --depth 1 git@github.com:Skriptey/Userscripts.git /tmp/pub
+          git clone "https://x-access-token:${GH_TOKEN}@github.com/Skriptey/Userscripts.git" /tmp/pub
           cd /tmp/pub
           find . -mindepth 1 -maxdepth 1 ! -name .git -exec rm -rf {} +
           cp -a /tmp/devtree/. .
