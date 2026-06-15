@@ -139,7 +139,18 @@ existing ones.
 - Requires the relevant grants (`@grant GM_registerMenuCommand GM_getValue
 GM_setValue`). Composes with the annotations + "keep docs current" tasks.
 
-## ⭐ Standing task — keep `.gitignore` current
+## ⭐ Standing task — use a real browser User-Agent for external content fetches
+
+**Any time the build, a test, or an ad-hoc verification fetches external content**
+— a third-party site's HTML/JS/API (e.g. scraping the Apple Music app bundle for
+a token, hitting a provider API to confirm a field, downloading a remote asset) —
+**send a current real-browser `User-Agent` header and follow redirects** (`curl
+-fsSL -A "<Chrome/Safari/Firefox UA>" …`, or `-H "User-Agent: …"` for other
+clients). Many sites **301-redirect or serve stripped/blocked responses** to
+default `curl`/`node`/`python`/`wget` agents, which silently breaks or misleads
+tests. Applies to throwaway research commands **and** any CI step that reaches a
+third-party origin. (Not needed for GitHub's own API via `gh`, which authenticates
+properly.)
 
 **After any change that could introduce new ignorable artifacts, review and
 update `.gitignore` in the same change — don't defer it.** Triggers include:
