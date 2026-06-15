@@ -37,6 +37,31 @@ Apple Music's layout class names change often, so inline badge placement is
 best-effort. The floating **ITAM ▾** button always opens the panel with formats,
 barcode and ISRCs regardless. You can also toggle "Auto format badges" off.
 
+**Q. Where are the new Barcode / Cover art / Harmony buttons?**
+On an album page they appear as a small button row in the header, just after the
+format badges: **Barcode & ISRCs**, **Download cover art**, and **Harmony ↗**.
+The same actions are also in the **ITAM ▾** panel. Each can be turned off
+individually from your userscript manager's menu.
+
+**Q. What does the Harmony button do?**
+It opens a [Harmony](https://harmony.pulsewidth.org.uk/) release lookup for the
+album across multiple services (MusicBrainz, Deezer, iTunes, Spotify, Tidal,
+Qobuz, Beatport, Discogs), with the album's barcode (UPC) pre-filled for a
+stronger match. Toggle it with "Integrate Harmony lookup".
+
+**Q. What quality is the downloaded cover art?**
+Static art is the highest resolution Apple exposes (the artwork's native
+dimensions), saved as `<artist> - <album>_cover.jpg`.
+
+**Q. Can I download animated (motion) cover art?**
+Yes — when an album has it, the **Download cover art** button becomes a dropdown:
+**Static**, **Square animated**, **Vertical animated**, or **All**. Animated
+covers save as `.mp4`. **All** bundles them into `<artist> - <album>_CoverArt.zip`
+(at the L resolution). Pick the resolution with the **Animated cover-art
+resolution** menu item — **L** (1080) / **XL** (2160) / **Max** (highest); note
+XL and Max are **very large** (hundreds of MB), so at those sizes the animated
+files download separately instead of zipping.
+
 **Q. It says it couldn't get the token.**
 Reload the page (the player must have initialised). If it persists, use the
 menu's "Clear cached Apple Music token". Apple occasionally moves the token —

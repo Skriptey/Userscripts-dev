@@ -121,7 +121,36 @@ When code behaviour changes, the annotations, the per-script README, **and** the
 wiki page all update in the same session (this composes with the "keep docs
 current" task above).
 
-## ⭐ Standing task — keep `.gitignore` current
+## ⭐ Standing task — every feature must be user-toggleable from the manager menu
+
+**Every distinct feature of a userscript must be independently enable/disable-able
+by the user from their userscript manager's menu** (Tampermonkey / Violentmonkey
+etc.) — via `GM_registerMenuCommand`, persisted with `GM_getValue`/`GM_setValue`.
+This is a hard requirement for new scripts and a retrofit obligation when editing
+existing ones.
+
+- A "feature" is any optional behaviour or UI the script adds: each badge/indicator
+  set, each injected button, each integration/lookup, each auto-action, each
+  download option. If it does something the user might not want, it gets its own
+  toggle.
+- Defaults are sensible (usually on), but the user can always switch any single
+  feature off **without disabling the whole script**.
+- Reflect every toggle in the script's README and wiki page, and bump `@version`.
+- Requires the relevant grants (`@grant GM_registerMenuCommand GM_getValue
+GM_setValue`). Composes with the annotations + "keep docs current" tasks.
+
+## ⭐ Standing task — use a real browser User-Agent for external content fetches
+
+**Any time the build, a test, or an ad-hoc verification fetches external content**
+— a third-party site's HTML/JS/API (e.g. scraping the Apple Music app bundle for
+a token, hitting a provider API to confirm a field, downloading a remote asset) —
+**send a current real-browser `User-Agent` header and follow redirects** (`curl
+-fsSL -A "<Chrome/Safari/Firefox UA>" …`, or `-H "User-Agent: …"` for other
+clients). Many sites **301-redirect or serve stripped/blocked responses** to
+default `curl`/`node`/`python`/`wget` agents, which silently breaks or misleads
+tests. Applies to throwaway research commands **and** any CI step that reaches a
+third-party origin. (Not needed for GitHub's own API via `gh`, which authenticates
+properly.)
 
 **After any change that could introduce new ignorable artifacts, review and
 update `.gitignore` in the same change — don't defer it.** Triggers include:

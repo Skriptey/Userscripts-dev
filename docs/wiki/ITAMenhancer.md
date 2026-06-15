@@ -18,12 +18,23 @@ with one-click copy and a [MagicISRC](https://magicisrc.kepstin.ca/) link.
 
 ## Features
 
+- **Inline album-header buttons** — **Barcode & ISRCs** (opens the panel),
+  **Download cover art**, and **Harmony ↗**, placed after the format badges. Each
+  is independently toggleable; the floating **ITAM ▾** launcher remains as a
+  fallback.
 - **Format badges** — Lossless / Hi-Res Lossless / Dolby Atmos / Spatial Audio,
   inline near the title and in the panel.
 - **Barcode (UPC)** and **per-track ISRCs**, in a clean table.
 - **One-click copy** — barcode, a single ISRC (click it), all ISRCs, or the whole
   record as JSON.
 - **MagicISRC** submit link for the album's ISRCs.
+- **Harmony lookup** — opens a [Harmony](https://harmony.pulsewidth.org.uk/)
+  cross-service release lookup, providers pre-selected and UPC pre-filled (albums).
+- **Cover-art download** — static (highest-res JPEG); and when the album has
+  **animated (motion) artwork**, a dropdown for **Static / Square / Vertical /
+  All** (`.mp4`). **All** → a `<artist> - <album>_CoverArt.zip` at the L
+  resolution. Resolution is set via **Animated cover-art resolution** (L 1080 /
+  XL 2160 / Max highest).
 - Works on **album / song / music-video** pages, every storefront, and follows
   Apple Music's single-page navigation.
 
@@ -34,8 +45,11 @@ Userscript-manager menu (toolbar icon, on an Apple Music page):
 | Setting                        | Default            | Notes                                             |
 | ------------------------------ | ------------------ | ------------------------------------------------- |
 | Show audio formats             | on                 | Master toggle for format badges (inline + panel). |
-| Show barcodes (UPC) & ISRCs    | on                 | Master toggle for barcode + ISRC section.         |
+| Show barcodes (UPC) & ISRCs    | on                 | Master toggle for barcode + ISRC section/button.  |
 | Inline format badges           | on                 | Sub-option of _Show audio formats_.               |
+| Integrate Harmony lookup       | on                 | The **Harmony ↗** header/panel button (albums).   |
+| Download cover art button      | on                 | Static + animated cover-art control.              |
+| Animated cover-art resolution  | L                  | L=1080 · XL=2160 · Max=highest (XL/Max are huge). |
 | Locale override                | storefront default | API locale, e.g. `en-US`.                         |
 | Clear cached Apple Music token | —                  | Re-captured on next use.                          |
 

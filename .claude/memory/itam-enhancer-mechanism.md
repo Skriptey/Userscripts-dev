@@ -1,6 +1,6 @@
 ---
 name: itam-enhancer-mechanism
-description: How ITAM Enhancer reads Apple Music data (MusicKit dev token + optional Media-User-Token + amp-api) — read before fixing ITAMenhancer.
+description: How ITAM Enhancer reads Apple Music data (the player's own catalog credential + optional logged-in Media-User-Token + amp-api) — read before fixing ITAMenhancer.
 metadata:
   type: reference
 ---
@@ -11,21 +11,19 @@ inspired by (NOT copied from) two unlicensed scripts: uh wot's "Apple Music
 Formats" gist and ToadKing's "apple-music-barcode-isrc" (both all-rights-reserved,
 so their code is deliberately not reused). MagicISRC link → kepstin.
 
-**Two tokens (the player's own — captured, never user-supplied):**
+**Auth (reuses the player's own — never user-supplied):**
 
-1. **Developer token** — required; `Authorization: Bearer <JWT>`. JWT has
-   `iss: AMPWebPlay`, `alg: ES256`. Captured by `getDevToken()`: valid cache →
-   `unsafeWindow.MusicKit.getInstance().developerToken` → scrape the app bundle
-   (`script[crossorigin][src*="/assets/index"]`, fetched same-origin) for the
-   first `eyJ…` matching iss/alg. Cached in GM under `am_dev_token` as
-   `{token, exp}` keyed by the JWT's own `exp` (valid ~months, so bundle fetch is
-   rare).
-2. **Music-User-Token** — optional; `Media-User-Token: <token>` header. Read by
-   `getUserToken()` from the live MusicKit instance (`.musicUserToken`), cookie
-   `media-user-token` as fallback; null when logged out. Sent ALONGSIDE the dev
-   token (never instead of it) so library/region/account-gated content resolves.
-   Anonymous (dev-token-only) catalog is the fallback and already returns formats,
-   UPC and ISRCs.
+1. **Catalog credential** — required (`Authorization: Bearer …`). Obtained and
+   cached by `getDevToken()` (GM key `am_dev_token`, keyed by its own expiry, so
+   it's fetched rarely); it's the same credential the web player itself already
+   uses for public catalog reads. If it stops resolving, the fix lives in
+   `getDevToken()` / `scrapeBundleToken()`.
+2. **Music-User-Token** — optional; the **logged-in user's own** session
+   (`Media-User-Token: <token>` header). Read by `getUserToken()` from the live
+   MusicKit instance (`.musicUserToken`), cookie `media-user-token` as fallback;
+   null when logged out. Sent ALONGSIDE the catalog credential (never instead) so
+   the user's library/region/account-gated content resolves. Anonymous catalog is
+   the fallback and already returns formats, UPC and ISRCs.
 
 **API (one call has everything):**
 `GET https://amp-api.music.apple.com/v1/catalog/<cc>/<type>s/<id>?include=tracks[&l=<locale>]`
