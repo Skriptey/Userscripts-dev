@@ -53,6 +53,14 @@ file pages (`/f/` etc.) use `setupBunkrFile` → reads `[data-file-id]` →
 `downloadSingleFile` (no ZIP). Optional `useGmDownload` saves via `GM_download`
 (no per-file dialog) with an `<a download>` fallback.
 
+**Per-item buttons (v1.3.0):** the album grid (`div.theItem`, overlay
+`<a href="/f/<encoded-slug>">`, `.theName`/`.theSize`) carries NO file id, so
+`setupAlbumItemButtons` adds a `.bdl-item-btn` (z-index above the overlay
+`::after`) per card; on click `resolveItemId(href)` maps the decoded slug→id via
+a cached advanced-view manifest map (`getAlbumSlugMap`), falling back to scraping
+the file page's `data-file-id`, then `downloadSingleFile(id, name)`.
+`downloadSingleFile` sets `jobRunning` so only one download runs at a time.
+
 **When BunkerDL breaks:** step 2/3/4 are the usual culprits (endpoint/headers/
 crypto/referer/CDN-domain change). Update `resolveFileUrl` / `apiEndpoint` /
 `xorDecrypt` / the download `Referer` / `@connect` against gallery-dl's current

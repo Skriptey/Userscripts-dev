@@ -40,6 +40,9 @@ bottom-right). It opens a dropdown:
 | Download Archives | `zip rar 7z tar gz bz2 xz zst cbz cbr iso …`        |
 | Download All      | Everything in the album                             |
 
+Each **file card in the grid** also gets a **“⬇ Download”** button that fetches
+just that one file (saved directly, no ZIP).
+
 ### On balbums.st listing pages
 
 On the search results, `/live`, `/topalbums`, `/topvideos`, `/topfiles`, and

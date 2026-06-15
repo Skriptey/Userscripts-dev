@@ -85,8 +85,10 @@ Raise **Parallel downloads** (1–8) in settings. It's faster but increases the
 chance of hitting Bunkr's rate limiting, so increase it gradually.
 
 **Q. Can I download a single file, not a whole album?**
-Yes — open the file's own page (`/f/…`, `/v/…`, etc.) and use the floating
-**⬇ BunkerDL — Download** button. It saves that one file directly (no ZIP).
+Yes, two ways: (1) on the album page, each file card has a **⬇ Download** button
+that grabs just that file; (2) on the file's own page (`/f/…`, `/v/…`, etc.) use
+the floating **⬇ BunkerDL — Download** button. Either saves that one file
+directly (no ZIP).
 
 **Q. Spaces in my filenames show up as `+` or `%20`. Can that be fixed?**
 BunkerDL already decodes them — `My+File%20(1).mp4` is saved as

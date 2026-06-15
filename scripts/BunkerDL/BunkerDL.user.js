@@ -1,7 +1,7 @@
 // ==UserScript==
 // @name         BunkerDL — Bunkr bulk downloader
 // @namespace    https://github.com/Skriptey/Userscripts
-// @version      1.2.0
+// @version      1.3.0
 // @description  Adds rate-limited bulk-download controls (by media type, bundled into size-capped ZIPs) to Bunkr albums and balbums.st listing pages.
 // @author       Skriptey
 // @license      GPL-3.0-or-later
@@ -85,7 +85,8 @@
 //  • On a Bunkr ALBUM page (https://<any-bunkr-domain>/a/<id>) it adds a
 //    "Bulk Download ▾" dropdown next to the page's "Advanced Filters" control
 //    (or, if that control can't be found, a floating button bottom-right).
-//    The dropdown offers: Images / Videos / Audio / Archives / All.
+//    The dropdown offers: Images / Videos / Audio / Archives / All. Each file
+//    card in the grid also gets a "⬇ Download" button for just that one file.
 //  • On balbums.st listing pages (search, /live, /topalbums, /topvideos,
 //    /topfiles, /topimages) it adds a small "⬇ Download ▾" dropdown under each
 //    album card. Picking a type fetches that album from Bunkr and downloads it.
@@ -1171,7 +1172,11 @@
     .bdl-card-btn { display:inline-flex; align-items:center; gap:6px; margin:6px 4px 2px;
       background:#6750a4; color:#fff; border:0; border-radius:8px; padding:6px 10px;
       font:13px system-ui,sans-serif; cursor:pointer; }
-    .bdl-card-btn:hover, .bdl-floating:hover { filter:brightness(1.08); }
+    .bdl-card-btn:hover, .bdl-floating:hover, .bdl-item-btn:hover { filter:brightness(1.08); }
+    .bdl-item-btn { position:relative; z-index:20; display:block; width:calc(100% - 8px);
+      margin:6px auto 2px; background:#6750a4; color:#fff; border:0; border-radius:7px;
+      padding:5px 8px; font:12px system-ui,sans-serif; cursor:pointer; }
+    .bdl-item-btn:disabled { opacity:.6; cursor:default; }
     .bdl-panel { position:fixed; bottom:16px; right:16px; z-index:2147483647; width:340px;
       max-width:92vw; background:#1e1c22; color:#e6e1e9; border:1px solid #3a3742;
       border-radius:14px; padding:14px; font:13px/1.5 system-ui,sans-serif;
@@ -1341,6 +1346,81 @@
 
   /** Add a download button to a single Bunkr file page (/f/ /v/ /i/ /d/). The
    *  file's numeric id is on a `data-file-id` attribute (verified live). */
+  // Cached slug→manifest-item map for the current album, built from the advanced
+  // view once and reused by every per-item button (the grid itself has no id).
+  let albumSlugMapPromise = null;
+  function getAlbumSlugMap() {
+    if (!albumSlugMapPromise) {
+      albumSlugMapPromise = fetchAlbum(location.href, true)
+        .then((album) => {
+          const map = new Map();
+          for (const it of album.items) {
+            if (it.slug) map.set(it.slug, it);
+            if (it.name) map.set(it.name, it);
+          }
+          return map;
+        })
+        .catch((err) => {
+          albumSlugMapPromise = null; // let the next click retry the fetch
+          throw err;
+        });
+    }
+    return albumSlugMapPromise;
+  }
+
+  /** Map a grid item's /f/<slug> href to its { id, name }. Tries the cached
+   *  manifest first; falls back to scraping the file page's data-file-id. */
+  async function resolveItemId(href) {
+    const slug = decodeURIComponent((href.match(/\/[fvid]\/([^/?#]+)/) || [])[1] || '');
+    try {
+      const map = await getAlbumSlugMap();
+      const it = map.get(slug) || map.get(decodeFileName(slug));
+      if (it) return { id: it.id, name: it.name };
+    } catch {
+      /* manifest unavailable — fall back to the file page below */
+    }
+    const res = await gmRequest({ method: 'GET', url: new URL(href, location.href).href });
+    const m = /data-file-id=["'](\d+)["']/.exec(res.responseText || '');
+    if (m) return { id: m[1], name: decodeFileName(slug) };
+    throw new Error('could not find the file id');
+  }
+
+  /** Add a per-item "Download" button to each file card on a Bunkr album grid.
+   *  Cards are `div.theItem` with an overlay `<a href="/f/…">`; the button sits
+   *  above that overlay (z-index) and downloads just that one file. */
+  function setupAlbumItemButtons() {
+    const links = document.querySelectorAll(
+      '.theItem a[href^="/f/"], .theItem a[href^="/v/"], .theItem a[href^="/i/"], .theItem a[href^="/d/"]',
+    );
+    for (const link of links) {
+      const item = link.closest('.theItem');
+      if (!item || item.querySelector('.bdl-item-btn')) continue;
+      const href = link.getAttribute('href');
+      if (!href) continue;
+      const nameEl = item.querySelector('.theName');
+      const displayName = nameEl ? nameEl.textContent.trim() : '';
+
+      const btn = h('button', { class: 'bdl-item-btn', type: 'button' }, '⬇ Download');
+      btn.addEventListener('click', async (e) => {
+        e.preventDefault();
+        e.stopPropagation();
+        const original = btn.textContent;
+        btn.disabled = true;
+        btn.textContent = '⬇ …';
+        try {
+          const { id, name } = await resolveItemId(href);
+          await downloadSingleFile(id, name || decodeFileName(displayName));
+        } catch (err) {
+          notify('BunkerDL', `Download failed: ${err.message}`);
+        } finally {
+          btn.disabled = false;
+          btn.textContent = original;
+        }
+      });
+      item.appendChild(btn);
+    }
+  }
+
   function setupBunkrFile() {
     if (document.getElementById('bdl-file-trigger')) return;
     const idEl = document.querySelector('[data-file-id]');
@@ -1368,31 +1448,46 @@
     document.body.appendChild(trigger);
   }
 
-  /** Resolve + download one Bunkr file by id and save it directly (no ZIP). */
-  async function downloadSingleFile(fileId) {
-    const ui = createProgressUI();
-    ui.onCancel(() => {
-      if (activeRequest && activeRequest.abort) activeRequest.abort();
-    });
-    ui.setOverall(0, 1, 0, 0);
-    const { url, referer } = await resolveFileUrl(fileId);
-    // Derive a readable filename from the resolved URL (decoding +/%20/%xx).
-    let name = '';
-    try {
-      name = decodeFileName(new URL(url).pathname.split('/').pop() || '');
-    } catch {
-      name = '';
+  /**
+   * Resolve + download one Bunkr file by id and save it directly (no ZIP).
+   * @param {string|number} fileId  the file's id (data-file-id / manifest id)
+   * @param {string} [preferredName]  filename to use (else the URL basename)
+   */
+  async function downloadSingleFile(fileId, preferredName) {
+    if (jobRunning) {
+      notify('BunkerDL', 'A download is already running — let it finish first.');
+      return;
     }
-    ui.setTitle(name || `file ${fileId}`);
-    const blob = await downloadBlob(
-      url,
-      (loaded, total) => ui.setCurrent(name || 'file', loaded, total),
-      referer,
-    );
-    await saveBlob(blob, sanitizeFilename(name || `bunkr-${fileId}`));
-    ui.setOverall(1, 1, blob.size, blob.size);
-    ui.finish(`Saved ${name || 'file'} (${formatBytes(blob.size)}).`);
-    notify('BunkerDL', `Saved ${name || 'file'}.`);
+    jobRunning = true;
+    const ui = createProgressUI();
+    try {
+      ui.onCancel(() => {
+        if (activeRequest && activeRequest.abort) activeRequest.abort();
+      });
+      ui.setOverall(0, 1, 0, 0);
+      const { url, referer } = await resolveFileUrl(fileId);
+      let name = preferredName || '';
+      if (!name) {
+        // Derive a readable filename from the resolved URL (decoding +/%20/%xx).
+        try {
+          name = decodeFileName(new URL(url).pathname.split('/').pop() || '');
+        } catch {
+          name = '';
+        }
+      }
+      ui.setTitle(name || `file ${fileId}`);
+      const blob = await downloadBlob(
+        url,
+        (loaded, total) => ui.setCurrent(name || 'file', loaded, total),
+        referer,
+      );
+      await saveBlob(blob, sanitizeFilename(name || `bunkr-${fileId}`));
+      ui.setOverall(1, 1, blob.size, blob.size);
+      ui.finish(`Saved ${name || 'file'} (${formatBytes(blob.size)}).`);
+      notify('BunkerDL', `Saved ${name || 'file'}.`);
+    } finally {
+      jobRunning = false;
+    }
   }
 
   // -------------------------------------------------------------------------
@@ -1481,18 +1576,30 @@
     // @include regex is already path-scoped). The toolbar can render a touch
     // after document-idle, so retry the injection briefly until it lands.
     const path = location.pathname;
-    const setup = /^\/a\//.test(path)
-      ? { fn: setupBunkrAlbum, id: 'bdl-album-trigger' }
-      : /^\/[fvid]\//.test(path)
-        ? { fn: setupBunkrFile, id: 'bdl-file-trigger' }
-        : null;
-    if (!setup) return;
 
-    let tries = 0;
-    const tick = setInterval(() => {
-      setup.fn();
-      if (document.getElementById(setup.id) || ++tries > 20) clearInterval(tick);
-    }, 400);
+    if (/^\/a\//.test(path)) {
+      // Album page: the bulk-download trigger (toolbar can render late → poll),
+      // plus per-item download buttons (grid paginates / renders late → observe).
+      let tries = 0;
+      const tick = setInterval(() => {
+        setupBunkrAlbum();
+        if (document.getElementById('bdl-album-trigger') || ++tries > 20) clearInterval(tick);
+      }, 400);
+      setupAlbumItemButtons();
+      let pending = null;
+      const obs = new MutationObserver(() => {
+        clearTimeout(pending);
+        pending = setTimeout(setupAlbumItemButtons, 300);
+      });
+      obs.observe(document.body, { childList: true, subtree: true });
+    } else if (/^\/[fvid]\//.test(path)) {
+      // Single file page: a direct download button (data-file-id renders late).
+      let tries = 0;
+      const tick = setInterval(() => {
+        setupBunkrFile();
+        if (document.getElementById('bdl-file-trigger') || ++tries > 20) clearInterval(tick);
+      }, 400);
+    }
   }
 
   boot();
