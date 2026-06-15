@@ -75,6 +75,18 @@ jobs:
             > /tmp/devtree/.github/CODEOWNERS
           rm -f /tmp/devtree/.github/workflows/publish.yml
           rm -f /tmp/devtree/.github/dependabot.yml
+          # .claude/ is private dev context (house rules + memory) — never public.
+          rm -rf /tmp/devtree/.claude
+          # Private scripts: any scripts/<slug>/ carrying a `.privatescript`
+          # marker is removed entirely, so it never ships to the public repo
+          # (it lives only in this private dev repo).
+          if [ -d /tmp/devtree/scripts ]; then
+            find /tmp/devtree/scripts -mindepth 2 -maxdepth 2 -name .privatescript -printf '%h\n' \
+              | while read -r d; do
+                  echo "Excluding private script: ${d#/tmp/devtree/}"
+                  rm -rf "$d"
+                done
+          fi
 
           # 3) Clone the public repo and replace its content with the dev tree.
           git clone --depth 1 git@github.com:Skriptey/Userscripts.git /tmp/pub

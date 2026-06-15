@@ -9,6 +9,36 @@ A collection of **browser userscripts**, authored as **plain JavaScript with no
 build step** (Option 1). The `scripts/<slug>/<slug>.user.js` file is exactly what
 users install — never minify, bundle, or transpile the shipped scripts.
 
+## ⭐ Architecture — this is the PRIVATE dev repo; a PUBLIC mirror serves users
+
+**`Skriptey/Userscripts-dev` (this repo) is PRIVATE.** Day-to-day development
+happens here. A separate **PUBLIC** repo, **`Skriptey/Userscripts`**, is a
+**generated mirror** that serves the install index (GitHub Pages at
+`https://skriptey.github.io/Userscripts/`) and hosts user issues. Humans never
+edit the public repo directly.
+
+- On every push to `main`, [`.github/workflows/publish.yml`](.github/workflows/publish.yml)
+  copies this repo's tracked tree to the public repo, **authored and pushed as
+  `KodeerderMannetjie`** via an SSH deploy key (repo secret `SITE_DEPLOY_KEY`;
+  its public half is a write-enabled Deploy key on the public repo). The public
+  footprint never shows this repo's authors or history.
+- The mirror differs from this repo: `.github/CODEOWNERS` is rewritten to drop
+  non-public members; dev-only paths are removed (`publish.yml`,
+  `dependabot.yml`, the **entire `.claude/` directory**); and any private script
+  (below) is stripped.
+- **Install URLs are unchanged** (`…/Userscripts/<slug>/<slug>.user.js`) — the
+  public repo keeps the name `Userscripts`.
+- Free-plan limits drove this split: **private repos can't have rulesets/branch
+  protection**, and **CodeQL needs paid Advanced Security on private repos** — so
+  heavy CI and branch protection live on the (free) public mirror, not here.
+
+### Private (unlisted) scripts — `.privatescript`
+
+A `scripts/<slug>/` folder containing an empty **`.privatescript`** marker is
+excluded from the install index (`tools/build-index.mjs` skips it) **and**
+stripped from the public mirror by `publish.yml` — so it ships nowhere public and
+lives only in this private repo.
+
 ## Claude context & memory live in `.claude/` (portable across devices)
 
 All Claude-related documents for this repo are kept under `.claude/` and
@@ -22,8 +52,10 @@ All Claude-related documents for this repo are kept under `.claude/` and
   with a one-line pointer added to `MEMORY.md`.
 
 `.claude/settings.local.json` and any `*.local.json` stay git-ignored as
-machine-local. ⚠️ **This is a public repo** — never put secrets, tokens, or
-private notes in `.claude/memory/`; keep it to non-sensitive project facts.
+machine-local. This repo is **private** and `.claude/` is **not mirrored** to the
+public repo (see Architecture above), so memory may hold internal project
+context — but still **never commit real secrets** (tokens, keys, passwords) as a
+matter of hygiene.
 
 ## Layout conventions
 
