@@ -1,4 +1,4 @@
-# BunkerDL
+# BunkrDL
 
 **Bulk-download Bunkr albums and [balbums.st](https://balbums.st) listings** by
 media type, rate-limited, bundled into size-capped ZIP files named after the
@@ -8,15 +8,15 @@ album.
 > personal/offline use. Respect creators, copyright, and each site's terms. The
 > built-in rate limiting is there to be a good citizen — please leave it on.
 
-- **Install:** <https://skriptey.github.io/Userscripts/BunkerDL/BunkerDL.user.js>
-- **Source & per-script README:** [`scripts/BunkerDL/`](https://github.com/Skriptey/Userscripts/tree/main/scripts/BunkerDL)
+- **Install:** <https://skriptey.github.io/Userscripts/BunkrDL/BunkrDL.user.js>
+- **Source & per-script README:** [`scripts/BunkrDL/`](https://github.com/Skriptey/Userscripts/tree/main/scripts/BunkrDL)
 
 ---
 
 ## Quick start
 
 1. Install [Tampermonkey](https://www.tampermonkey.net/) (recommended) or
-   [Violentmonkey](https://violentmonkey.github.io/), then install BunkerDL.
+   [Violentmonkey](https://violentmonkey.github.io/), then install BunkrDL.
 2. Open a Bunkr album, e.g. `https://bunkr.cr/a/<id>`.
 3. Click **⬇ Bulk Download ▾** (next to _Advanced Filters_, or the floating
    button bottom-right) and choose a type.
@@ -52,7 +52,7 @@ from Bunkr and downloads it.
 ### Single Bunkr file pages
 
 On an individual file page (`/f/`, `/v/`, `/i/`, `/d/`) a floating
-**⬇ BunkerDL — Download** button fetches just that one file and saves it directly
+**⬇ BunkrDL — Download** button fetches just that one file and saves it directly
 (no ZIP).
 
 ## ZIP naming & splitting
@@ -77,7 +77,7 @@ Filenames are decoded for readability (Bunkr uses `+`/`%20` for spaces, so
 ## Resume & integrity
 
 Completed files are remembered **per album**. If the tab closes or some files
-fail mid-album, just run the same album again — BunkerDL skips what's already
+fail mid-album, just run the same album again — BunkrDL skips what's already
 done, continues the ZIP numbering, and only downloads what's missing. Each
 download is also size-checked against the manifest and retried if it's truncated.
 Use **Clear resume data** in the menu to start an album over from scratch.
@@ -85,7 +85,7 @@ Use **Clear resume data** in the menu to start an album over from scratch.
 ## Settings
 
 Open your userscript manager's menu (its toolbar icon, while on a supported
-page) → **BunkerDL** commands. Settings persist across sessions.
+page) → **BunkrDL** commands. Settings persist across sessions.
 
 | Setting                   | Default    | Notes                                                    |
 | ------------------------- | ---------- | -------------------------------------------------------- |
@@ -114,5 +114,5 @@ between files_. You can raise **Parallel downloads** for speed, but it increases
 the chance of being rate-limited.
 
 See the **[FAQ](FAQ)** for common problems and the per-script
-[README](https://github.com/Skriptey/Userscripts/blob/main/scripts/BunkerDL/README.md)
+[README](https://github.com/Skriptey/Userscripts/blob/main/scripts/BunkrDL/README.md)
 for the technical “how it works” / maintenance notes.

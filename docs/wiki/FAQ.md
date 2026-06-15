@@ -44,26 +44,26 @@ see the maintainer notes in the README.
 
 ---
 
-## BunkerDL
+## BunkrDL
 
 **Q. Is this legal? Should I use it?**
-BunkerDL is a download convenience tool — it does the same thing your browser
+BunkrDL is a download convenience tool — it does the same thing your browser
 already can, just in bulk. **Only download content you have the right to keep,
 for personal/offline use**, and respect creators, copyright, and each site's
 terms of service. Don't redistribute what you download.
 
 **Q. The Bulk Download button doesn't show on an album page.**
 Reload — the script retries for a few seconds while the toolbar renders. If the
-site's _Advanced Filters_ control is missing or renamed, BunkerDL falls back to a
+site's _Advanced Filters_ control is missing or renamed, BunkrDL falls back to a
 floating button in the bottom-right corner.
 
 **Q. It says “Could not read this album's file list.”**
 Bunkr probably changed the album page. Reload first. If it persists, the embedded
 `window.albumFiles` format likely changed — see the maintenance notes in the
-[README](https://github.com/Skriptey/Userscripts/blob/main/scripts/BunkerDL/README.md#how-it-works-for-maintainers).
+[README](https://github.com/Skriptey/Userscripts/blob/main/scripts/BunkrDL/README.md#how-it-works-for-maintainers).
 
 **Q. Downloads fail, stall, or stop partway.**
-Usually Bunkr rate limiting — BunkerDL backs off and retries automatically.
+Usually Bunkr rate limiting — BunkrDL backs off and retries automatically.
 Raise **Delay between files** in settings. If _every_ file fails, Bunkr likely
 changed its download API; check the maintenance notes.
 
@@ -91,7 +91,7 @@ everything.
 
 **Q. Does it use "Advanced View" and sort by size like I asked?**
 Yes — effectively. The complete file list only exists on the album's advanced
-view (`?advanced=1`), so BunkerDL fetches that page in the background to get
+view (`?advanced=1`), so BunkrDL fetches that page in the background to get
 every file (this is the "Advanced View" step, without navigating you away), then
 sorts by size internally (largest-first, which also packs ZIPs better). It reads
 the data rather than clicking the on-page buttons because that's more reliable
@@ -99,7 +99,7 @@ than driving a UI Bunkr changes often — but the outcome is the same.
 
 **Q. My download was interrupted (tab closed / some files failed). Do I start
 over?**
-No. Resume is on by default — re-run the **same album** and BunkerDL skips files
+No. Resume is on by default — re-run the **same album** and BunkrDL skips files
 it already saved, continues the ZIP numbering, and only fetches what's missing.
 Failed files aren't marked done, so they're retried. To start fresh, use **Clear
 resume data** in the menu.
@@ -111,11 +111,11 @@ chance of hitting Bunkr's rate limiting, so increase it gradually.
 **Q. Can I download a single file, not a whole album?**
 Yes, two ways: (1) on the album page, each file card has a **⬇ Download** button
 that grabs just that file; (2) on the file's own page (`/f/…`, `/v/…`, etc.) use
-the floating **⬇ BunkerDL — Download** button. Either saves that one file
+the floating **⬇ BunkrDL — Download** button. Either saves that one file
 directly (no ZIP).
 
 **Q. Spaces in my filenames show up as `+` or `%20`. Can that be fixed?**
-BunkerDL already decodes them — `My+File%20(1).mp4` is saved as
+BunkrDL already decodes them — `My+File%20(1).mp4` is saved as
 `My File (1).mp4`, both for ZIP entries and individual downloads.
 
 **Q. I get dozens of "Save" prompts on a huge album.**

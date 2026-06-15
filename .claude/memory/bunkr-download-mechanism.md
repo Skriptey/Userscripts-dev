@@ -1,11 +1,11 @@
 ---
 name: bunkr-download-mechanism
-description: How BunkerDL resolves Bunkr downloads (advanced-view manifest + apidl _001_v2 + XOR + get.bunkrr.su referer) — read before fixing BunkerDL.
+description: How BunkrDL resolves Bunkr downloads (advanced-view manifest + apidl _001_v2 + XOR + get.bunkrr.su referer) — read before fixing BunkrDL.
 metadata:
   type: reference
 ---
 
-How the **BunkerDL** userscript (`scripts/BunkerDL/`) gets files off Bunkr.
+How the **BunkrDL** userscript (`scripts/BunkrDL/`) gets files off Bunkr.
 **Verified live against bunkr.cr on 2026-06-14** (curl + Node); mirrors
 [gallery-dl](https://github.com/mikf/gallery-dl/blob/master/gallery_dl/extractor/bunkr.py)'s
 Bunkr extractor. Bunkr changes this often. Public/technical info only.
@@ -16,7 +16,7 @@ Bunkr extractor. Bunkr changes this often. Public/technical info only.
    `window.albumFiles = [{ id, original (filename), slug, name, type, extension,
 size, timestamp, thumbnail, cdnEndpoint }, …]`. **Keys are UNQUOTED and
    numbers have surrounding spaces** (`id:  3751748 ,`); `timestamp` is a STRING
-   date, not unix. So BunkerDL fetches `?advanced=1` (this is the "Advanced View"
+   date, not unix. So BunkrDL fetches `?advanced=1` (this is the "Advanced View"
    step, done in the background) and parses it. Album title = `og:title`.
    Confirmed: a 1389-file album parsed to exactly 1389 items (93.7 GiB).
 2. **Resolve real URL per file.** `POST https://apidl.bunkr.ru/api/_001_v2`,
@@ -37,7 +37,7 @@ size, timestamp, thumbnail, cdnEndpoint }, …]`. **Keys are UNQUOTED and
 
 **@connect:** apidl on `bunkr.ru`, album HTML on the bunkr TLDs, media on
 `cdn.cr`, plus `balbums.st`. **No `@connect *`** — scoped on purpose. On a hard
-download failure BunkerDL logs the media host so a future CDN-domain change is
+download failure BunkrDL logs the media host so a future CDN-domain change is
 diagnosable. Targeting: `@include` regex matches all Bunkr TLDs/subdomains for
 `/a/` and `/f//v//i//d/` paths; explicit per-domain `@match` lines are a fallback
 for managers that down-rank `@include`; `boot()` path-gates before injecting.
@@ -61,7 +61,7 @@ a cached advanced-view manifest map (`getAlbumSlugMap`), falling back to scrapin
 the file page's `data-file-id`, then `downloadSingleFile(id, name)`.
 `downloadSingleFile` sets `jobRunning` so only one download runs at a time.
 
-**When BunkerDL breaks:** step 2/3/4 are the usual culprits (endpoint/headers/
+**When BunkrDL breaks:** step 2/3/4 are the usual culprits (endpoint/headers/
 crypto/referer/CDN-domain change). Update `resolveFileUrl` / `apiEndpoint` /
 `xorDecrypt` / the download `Referer` / `@connect` against gallery-dl's current
 `bunkr.py`, bump `@version`. If enumeration breaks, the `window.albumFiles` shape

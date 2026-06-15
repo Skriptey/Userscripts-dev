@@ -19,12 +19,12 @@ every line first.
 
 | Script                            | What it does                                                                              | Docs                                       |
 | --------------------------------- | ----------------------------------------------------------------------------------------- | ------------------------------------------ |
-| **[BunkerDL](BunkerDL)**          | Bulk-download Bunkr albums & balbums.st listings into size-capped ZIPs, rate-limited.     | [BunkerDL](BunkerDL) · [FAQ](FAQ)          |
+| **[BunkrDL](BunkrDL)**            | Bulk-download Bunkr albums & balbums.st listings into size-capped ZIPs, rate-limited.     | [BunkrDL](BunkrDL) · [FAQ](FAQ)            |
 | **[ITAM Enhancer](ITAMenhancer)** | Apple Music: show audio formats, barcodes (UPC) & per-track ISRCs, with copy + MagicISRC. | [ITAM Enhancer](ITAMenhancer) · [FAQ](FAQ) |
 
 ## Help
 
-- Per-script usage and settings: see each script's page (e.g. **[BunkerDL](BunkerDL)**).
+- Per-script usage and settings: see each script's page (e.g. **[BunkrDL](BunkrDL)**).
 - Common questions: **[FAQ](FAQ)**.
 - Bugs / requests: [open an issue](https://github.com/Skriptey/Userscripts/issues).
 - Security reports: see [SECURITY.md](https://github.com/Skriptey/Userscripts/blob/main/SECURITY.md) (report privately).

@@ -1,4 +1,4 @@
-# BunkerDL — Bunkr bulk downloader
+# BunkrDL — Bunkr bulk downloader
 
 A userscript that adds **bulk-download controls to Bunkr albums and
 [balbums.st](https://balbums.st) listings**. Pick a media type (or _All_) and it
@@ -16,7 +16,7 @@ into **size-capped ZIP files** named after the album.
    `GM_xmlhttpRequest` support) or
    [Violentmonkey](https://violentmonkey.github.io/).
 
-   ➡️ **[Install BunkerDL](https://skriptey.github.io/Userscripts/BunkerDL/BunkerDL.user.js)**
+   ➡️ **[Install BunkrDL](https://skriptey.github.io/Userscripts/BunkrDL/BunkrDL.user.js)**
 
 2. Your manager will show the requested permissions (cross-origin requests to
    Bunkr/balbums hosts and the JSZip library). Review and accept to install.
@@ -53,7 +53,7 @@ Buttons are also added to cards that load later via infinite scroll.
 ### On a single Bunkr file page
 
 On an individual file page (`/f/`, `/v/`, `/i/`, `/d/`) a floating
-**“⬇ BunkerDL — Download”** button fetches just that one file and saves it
+**“⬇ BunkrDL — Download”** button fetches just that one file and saves it
 directly (no ZIP).
 
 A **progress panel** (bottom-right) shows overall progress, the current file,
@@ -67,7 +67,7 @@ The album name comes from the page's title (e.g. the example album
 `bunkr.cr/a/1s5ek7Sm` → `TravelVids.xyz_1.zip`). Each ZIP is filled up to the
 **Max ZIP size** and then handed to the browser as a normal download.
 
-If a **single file is larger than the Max ZIP size**, BunkerDL follows your
+If a **single file is larger than the Max ZIP size**, BunkrDL follows your
 _Oversize file handling_ setting:
 
 - **ask** (default) — prompts you to put it in its own (larger) ZIP, or skip it.
@@ -78,7 +78,7 @@ You can also switch off ZIP bundling entirely (see settings) to save each file
 individually — useful for very large albums or low-memory machines.
 
 **Filenames are decoded for readability.** Bunkr encodes spaces as `+` (and
-sometimes `%20`/`%xx`); BunkerDL turns these back into real characters, so
+sometimes `%20`/`%xx`); BunkrDL turns these back into real characters, so
 `My+File%20(1).mp4` is saved as `My File (1).mp4`.
 
 **Resume & integrity.** Completed files are remembered per album, so if the tab
@@ -90,7 +90,7 @@ data** in the menu to forget all saved progress.)
 ## Settings
 
 Open your userscript manager's menu (click the manager's toolbar icon while on a
-supported page) and use the **BunkerDL** commands. Settings persist via the
+supported page) and use the **BunkrDL** commands. Settings persist via the
 manager's storage.
 
 | Setting                   | Default    | Notes                                                                           |
@@ -126,13 +126,13 @@ the most reliably-maintained reference:
 1. **File list.** The _complete_ manifest exists only on an album's **advanced
    view** (`?advanced=1`) as a JS array
    `window.albumFiles = [{ id, original, slug, name, size, timestamp, … }, …]`.
-   The default album page renders only a paginated subset. So BunkerDL fetches
+   The default album page renders only a paginated subset. So BunkrDL fetches
    the `?advanced=1` HTML in the background (`fetchAlbum` → `parseAlbumFiles`) —
    this _is_ the "Advanced View" step, done without navigating you away — and
    **sorts by size internally** (largest-first, which also improves ZIP packing),
    so the site's "Size" button isn't needed either.
 2. **Resolve the real URL.** The CDN URL isn't in the page. For each file,
-   BunkerDL `POST`s the file's `id` **as a string** (a numeric id returns HTTP 400) to Bunkr's download API (`https://apidl.bunkr.ru/api/_001_v2`) with
+   BunkrDL `POST`s the file's `id` **as a string** (a numeric id returns HTTP 400) to Bunkr's download API (`https://apidl.bunkr.ru/api/_001_v2`) with
    `Referer`/`Origin` of `get.bunkrr.su`. The response is `encrypted`, so the URL
    is `base64 → XOR(key) → UTF-8`, where
    `key = "SECRET_KEY_" + floor(apiTimestamp/3600)` (the API response's
@@ -185,11 +185,11 @@ This script ships verbatim (no build step) so you can read every line.
 
 - **The button doesn't appear on an album page.** Reload; the script retries for
   a few seconds while the toolbar renders. If the site's _Advanced Filters_
-  control is missing/renamed, BunkerDL falls back to a floating button.
+  control is missing/renamed, BunkrDL falls back to a floating button.
 - **“Could not read this album's file list.”** Bunkr may have changed the page;
   reload, and if it persists the `window.albumFiles` format likely changed (see
   _How it works_).
-- **Downloads fail / stop.** Usually Bunkr rate limiting (BunkerDL backs off and
+- **Downloads fail / stop.** Usually Bunkr rate limiting (BunkrDL backs off and
   retries) or a changed download API (see _How it works_). Try increasing
   _Delay between files_.
 - **Tab runs out of memory.** Lower _Max ZIP size_ or turn off _ZIP bundling_.
