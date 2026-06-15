@@ -36,6 +36,9 @@ button if that control isn't present), with options:
 - **Download Archives** — `zip rar 7z tar gz bz2 xz zst cbz cbr iso …`
 - **Download All** — everything
 
+Each **file card in the grid** also gets a **⬇ Download** button that fetches
+just that one file (saved directly, no ZIP).
+
 All Bunkr domains/TLDs are supported (`bunkr.cr`, `bunkr.ru`, `bunkr.site`,
 `bunkr.media`, `bunkr.fi`, … including legacy ones).
 
