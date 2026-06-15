@@ -121,6 +121,24 @@ When code behaviour changes, the annotations, the per-script README, **and** the
 wiki page all update in the same session (this composes with the "keep docs
 current" task above).
 
+## ⭐ Standing task — every feature must be user-toggleable from the manager menu
+
+**Every distinct feature of a userscript must be independently enable/disable-able
+by the user from their userscript manager's menu** (Tampermonkey / Violentmonkey
+etc.) — via `GM_registerMenuCommand`, persisted with `GM_getValue`/`GM_setValue`.
+This is a hard requirement for new scripts and a retrofit obligation when editing
+existing ones.
+
+- A "feature" is any optional behaviour or UI the script adds: each badge/indicator
+  set, each injected button, each integration/lookup, each auto-action, each
+  download option. If it does something the user might not want, it gets its own
+  toggle.
+- Defaults are sensible (usually on), but the user can always switch any single
+  feature off **without disabling the whole script**.
+- Reflect every toggle in the script's README and wiki page, and bump `@version`.
+- Requires the relevant grants (`@grant GM_registerMenuCommand GM_getValue
+GM_setValue`). Composes with the annotations + "keep docs current" tasks.
+
 ## ⭐ Standing task — keep `.gitignore` current
 
 **After any change that could introduce new ignorable artifacts, review and
