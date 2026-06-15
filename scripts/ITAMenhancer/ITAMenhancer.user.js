@@ -1,8 +1,8 @@
 // ==UserScript==
 // @name          ITAM Enhancer
 // @namespace     https://github.com/Skriptey/Userscripts
-// @version       1.0.0
-// @description   iTunes/Apple Music Enhancer — shows available audio formats, plus barcodes (UPC) and per-track ISRCs, with one-click copy and a MagicISRC link, on music.apple.com pages.
+// @version       1.1.0
+// @description   iTunes/Apple Music Enhancer — shows audio formats, barcodes (UPC) and per-track ISRCs with one-click copy and a MagicISRC link, adds inline album-header buttons, a Harmony cross-service lookup, and cover-art download, on music.apple.com pages.
 // @author        Skriptey
 // @license       GPL-3.0-or-later
 // @match         https://music.apple.com/*
@@ -17,6 +17,7 @@
 // @grant         GM_setValue
 // @grant         GM_notification
 // @connect       amp-api.music.apple.com
+// @connect       mzstatic.com
 // @icon          https://music.apple.com/assets/favicon/favicon-180-f10a76334177ea08c0b3b35b0269fe16.png
 // @homepageURL   https://github.com/Skriptey/Userscripts/tree/main/scripts/ITAMenhancer
 // @supportURL    https://github.com/Skriptey/Userscripts/issues
@@ -69,15 +70,21 @@
 //     `Origin: https://music.apple.com`, via GM_xmlhttpRequest (cross-origin and
 //     lets us set Origin). The single response carries `attributes.audioTraits`
 //     (formats), `attributes.upc` (barcode), `relationships.tracks.data[]
-//     .attributes.isrc`, plus label/copyright/dates/Mastered-for-iTunes.
-//  3. UI — a floating "ITAM ▾" launcher opens a details panel (formats, barcode,
-//     metadata, a track table with ISRCs, one-click copy, a MagicISRC link, and
-//     "export JSON"). Optionally, format badges are injected inline near the
-//     album title. Apple Music is a single-page app, so a route observer re-runs
-//     the badge logic on navigation. Each feature set — "Show audio formats" and
-//     "Show barcodes (UPC) & ISRCs" — is independently toggleable from the
-//     userscript manager's menu (GM_registerMenuCommand), and the panel/badges
-//     render only the enabled sets.
+//     .attributes.isrc`, `attributes.artwork` (cover-art URL template), plus
+//     label/copyright/dates/Mastered-for-iTunes.
+//  3. UI — every feature is independently toggleable from the userscript manager's
+//     menu (GM_registerMenuCommand, persisted via GM_get/setValue):
+//       • Inline album-header buttons, anchored after the format badges/title:
+//         "Barcode & ISRCs" (opens the panel), "Download cover art" (saves the
+//         highest-resolution artwork as a file), and "Harmony ↗" (opens a Harmony
+//         cross-service release lookup for the album, pre-filled with its UPC).
+//       • A details panel (formats, barcode, metadata, a track table with ISRCs,
+//         one-click copy, MagicISRC + Harmony links, "copy as JSON").
+//       • Optional inline format badges near the title.
+//     A floating "ITAM ▾" launcher is always present as a fallback (Apple's DOM
+//     classes are hashed/volatile, so the panel is the reliable surface). Apple
+//     Music is a single-page app, so a route observer re-runs the header logic on
+//     every navigation.
 //
 //  Apple Music's DOM class names are volatile (hashed Svelte classes), so the
 //  reliable UI lives in our own panel (mounted on document.body); inline badge
@@ -104,6 +111,22 @@
   const API_BASE = 'https://amp-api.music.apple.com';
   const TOKEN_KEY = 'am_dev_token'; // GM-storage key for the cached {token, exp}
 
+  // Harmony (https://harmony.pulsewidth.org.uk) cross-service release lookup. The
+  // album page URL is passed as `url=` and we pre-fill `gtin=` with the album's
+  // UPC for a stronger match; each provider listed below is pre-selected (a param
+  // being present selects that service). Bandcamp/mora/OTOTOY are left off.
+  const HARMONY_BASE = 'https://harmony.pulsewidth.org.uk';
+  const HARMONY_PROVIDERS = [
+    'musicbrainz',
+    'discogs',
+    'deezer',
+    'itunes',
+    'spotify',
+    'tidal',
+    'qobuz',
+    'beatport',
+  ];
+
   // Entity page types we support (numeric id; the catalog endpoint returns the
   // fields we need). Playlists/artists are intentionally excluded.
   const SUPPORTED_TYPES = new Set(['album', 'song', 'music-video']);
@@ -124,6 +147,8 @@
     showFormats: true, // FEATURE: audio-format badges (inline + in the panel)
     showBarcodeIsrc: true, // FEATURE: barcode (UPC) + per-track ISRCs (in the panel)
     autoBadges: true, // sub-option of showFormats: also inject badges inline near the title
+    harmonyLookup: true, // FEATURE: "Harmony ↗" header/panel button (album cross-service lookup)
+    coverArt: true, // FEATURE: "Download cover art" header/panel button (highest-resolution)
     locale: '', // optional Apple Music locale (e.g. "en-US"); '' = storefront default
   };
   const settings = loadSettings();
@@ -217,6 +242,90 @@
         t.replace(/(^|[-_])(\w)/g, (_, s, c) => (s ? ' ' : '') + c.toUpperCase()),
       premium: PREMIUM_TRAITS.has(t),
     }));
+  }
+
+  /** Build a Harmony release-lookup URL for an Apple Music album page, with our
+   *  default providers pre-selected and the UPC pre-filled when known. (Each
+   *  present query param selects that provider in Harmony.) */
+  function buildHarmonyUrl(appleUrl, gtin) {
+    const p = new URLSearchParams();
+    p.set('url', appleUrl);
+    p.set('gtin', gtin || '');
+    p.set('region', '');
+    for (const provider of HARMONY_PROVIDERS) p.set(provider, '');
+    return `${HARMONY_BASE}/release?${p.toString()}`;
+  }
+
+  /** Open Harmony for the current album page in a new tab. Apple intercepts
+   *  in-page link clicks, so the window is opened explicitly. */
+  function openHarmony(model) {
+    const appleUrl = location.origin + location.pathname;
+    window.open(buildHarmonyUrl(appleUrl, model && model.upc), '_blank', 'noopener');
+  }
+
+  /** Expand an Apple artwork URL template ("…/{w}x{h}bb.jpg") to its highest
+   *  available resolution (the artwork's own native width/height). */
+  function maxArtworkUrl(art) {
+    if (!art || !art.url) return null;
+    const w = art.width || 3000;
+    const h = art.height || 3000;
+    return art.url
+      .replace(/\{w\}/g, w)
+      .replace(/\{h\}/g, h)
+      .replace(/\{c\}/g, 'bb') // crop-code placeholder, only present in some templates
+      .replace(/\{f\}/g, 'jpg'); // format placeholder, only present in some templates
+  }
+
+  /** Make a string safe to use as a filename fragment. */
+  function safeName(s) {
+    return String(s || '')
+      .replace(/[\\/:*?"<>|]/g, '_')
+      .replace(/\s+/g, ' ')
+      .trim();
+  }
+
+  /** Trigger a browser download of a Blob under the given filename. */
+  function downloadBlob(blob, filename) {
+    const url = URL.createObjectURL(blob);
+    const a = el('a', { href: url, download: filename });
+    document.body.appendChild(a);
+    a.click();
+    a.remove();
+    setTimeout(() => URL.revokeObjectURL(url), 4000);
+  }
+
+  /** Fetch a binary resource cross-origin (GM_xmlhttpRequest) as a Blob. */
+  function fetchBlob(url) {
+    return new Promise((resolve, reject) => {
+      GM_xmlhttpRequest({
+        method: 'GET',
+        url,
+        responseType: 'blob',
+        onload: (res) => {
+          if (res.status >= 200 && res.status < 300 && res.response) resolve(res.response);
+          else reject(new Error(`HTTP ${res.status}`));
+        },
+        onerror: () => reject(new Error('network error')),
+        ontimeout: () => reject(new Error('timeout')),
+      });
+    });
+  }
+
+  /** Download the album's highest-resolution cover art as a file named
+   *  "<artist> - <album>_cover.<ext>". */
+  async function downloadCoverArt(model) {
+    const url = maxArtworkUrl(model && model.artwork);
+    if (!url) return toast('No cover art found');
+    const extMatch = url.split('?')[0].match(/\.(jpe?g|png|webp|tiff?)$/i);
+    const ext = (extMatch ? extMatch[1] : 'jpg').toLowerCase();
+    const name = `${safeName(model.artist)} - ${safeName(model.name)}_cover.${ext}`;
+    toast('Downloading cover art…');
+    try {
+      downloadBlob(await fetchBlob(url), name);
+      toast('Cover art saved ✓');
+    } catch (err) {
+      toast(`Cover art failed: ${err.message}`);
+    }
   }
 
   // -------------------------------------------------------------------------
@@ -358,6 +467,7 @@
       upc: a.upc,
       masteredForItunes: a.isMasteredForItunes,
       formats: formatBadges(a.audioTraits),
+      artwork: a.artwork || null, // { url: "…/{w}x{h}…", width, height, … }
       tracks: [],
     };
 
@@ -419,6 +529,12 @@
     .itam-badge { font:600 11px/1.3 system-ui,sans-serif; padding:3px 8px; border-radius:6px;
       background:rgba(127,127,127,.2); color:inherit; }
     .itam-badge.premium { background:#fa2d48; color:#fff; }
+    .itam-inline-actions { display:flex; flex-wrap:wrap; gap:8px; margin:10px 0; align-items:center; }
+    .itam-chip { display:inline-flex; align-items:center; gap:5px; cursor:pointer;
+      background:rgba(127,127,127,.16); color:inherit; border:1px solid rgba(127,127,127,.28);
+      border-radius:8px; padding:6px 12px; font:600 12px/1 system-ui,-apple-system,sans-serif; }
+    .itam-chip:hover { background:#fa2d48; color:#fff; border-color:#fa2d48; }
+    .itam-chip[disabled] { opacity:.6; cursor:default; pointer-events:none; }
     .itam-overlay { position:fixed; inset:0; z-index:2147483647; background:rgba(0,0,0,.55);
       display:flex; align-items:flex-start; justify-content:center; padding:5vh 12px; }
     .itam-panel { width:760px; max-width:96vw; max-height:90vh; overflow:auto;
@@ -465,21 +581,73 @@
     return wrap;
   }
 
-  /** Best-effort: inject format badges next to the album title. Anchors to the
-   *  heading whose text matches the album name (robust to class-name churn). */
+  /** Find the album-title heading (robust to Apple's hashed class names): the
+   *  heading whose text matches the entity name, else the first non-empty heading
+   *  near the top. */
+  function findTitleAnchor(name) {
+    const headings = document.querySelectorAll('h1, h2, [role="heading"]');
+    if (name) {
+      const needle = name.trim().slice(0, 40);
+      for (const h of headings) if ((h.textContent || '').trim().startsWith(needle)) return h;
+    }
+    for (const h of headings) if ((h.textContent || '').trim()) return h;
+    return null;
+  }
+
+  /** Best-effort: inject format badges next to the album title. */
   function injectBadges(model) {
     if (!settings.showFormats || !settings.autoBadges || !model.formats.length) return;
     if (document.querySelector('.itam-badges')) return; // already shown for this view
-    let anchor = null;
-    for (const h of document.querySelectorAll('h1, h2, [role="heading"]')) {
-      const text = (h.textContent || '').trim();
-      if (model.name && text.startsWith(model.name.trim().slice(0, 40))) {
-        anchor = h;
-        break;
-      }
-    }
+    const anchor = findTitleAnchor(model.name);
     if (!anchor) return; // couldn't place inline — the panel still lists formats
     anchor.insertAdjacentElement('afterend', renderBadges(model.formats));
+  }
+
+  /** Inject the inline album-header action row, placed after the badges (or the
+   *  title). Buttons are gated by their feature toggles (Harmony is album-only);
+   *  each reuses the already-fetched model so it acts instantly. */
+  function injectActions(model, page) {
+    const isAlbum = page && page.type === 'album';
+    const wantBarcode = settings.showBarcodeIsrc;
+    const wantCover = settings.coverArt && !!maxArtworkUrl(model.artwork);
+    const wantHarmony = settings.harmonyLookup && isAlbum;
+    if (!wantBarcode && !wantCover && !wantHarmony) return;
+    if (document.querySelector('.itam-inline-actions')) return; // already shown
+    const anchor = findTitleAnchor(model.name);
+    if (!anchor) return;
+
+    const row = el('div', { class: 'itam-inline-actions' });
+    if (wantBarcode) {
+      row.append(
+        el('button', {
+          class: 'itam-chip',
+          text: 'Barcode & ISRCs',
+          title: 'Show barcode (UPC) and per-track ISRCs',
+          onclick: () => openPanel(model),
+        }),
+      );
+    }
+    if (wantCover) {
+      row.append(
+        el('button', {
+          class: 'itam-chip',
+          text: 'Download cover art',
+          title: 'Save the highest-resolution cover art',
+          onclick: () => downloadCoverArt(model),
+        }),
+      );
+    }
+    if (wantHarmony) {
+      row.append(
+        el('button', {
+          class: 'itam-chip',
+          text: 'Harmony ↗',
+          title: 'Look up this release across services on Harmony',
+          onclick: () => openHarmony(model),
+        }),
+      );
+    }
+    (document.querySelector('.itam-badges') || anchor).insertAdjacentElement('afterend', row);
   }
 
   /** Open the details panel for a parsed entity model. */
@@ -575,6 +743,31 @@
         actions.append(magic);
       }
     }
+    if (settings.coverArt && maxArtworkUrl(model.artwork)) {
+      actions.append(
+        el('button', {
+          class: 'itam-btn',
+          text: 'Download cover art',
+          onclick: () => downloadCoverArt(model),
+        }),
+      );
+    }
+    if (settings.harmonyLookup && model.kind === 'album') {
+      const harmony = el('a', {
+        class: 'itam-btn',
+        text: 'Look up in Harmony ↗',
+        href: buildHarmonyUrl(location.origin + location.pathname, model.upc),
+        target: '_blank',
+        rel: 'noopener',
+      });
+      // Apple intercepts in-page link clicks; open the new tab explicitly.
+      harmony.addEventListener('click', (e) => {
+        e.preventDefault();
+        e.stopPropagation();
+        openHarmony(model);
+      });
+      actions.append(harmony);
+    }
     actions.append(
       el('button', {
         class: 'itam-btn',
@@ -649,6 +842,17 @@
       );
     });
     GM_registerMenuCommand(
+      `Integrate Harmony lookup: ${settings.harmonyLookup ? 'on' : 'off'}`,
+      () => {
+        saveSetting('harmonyLookup', !settings.harmonyLookup);
+        toast(`Harmony lookup ${settings.harmonyLookup ? 'on' : 'off'} (reload to apply)`);
+      },
+    );
+    GM_registerMenuCommand(`Download cover art button: ${settings.coverArt ? 'on' : 'off'}`, () => {
+      saveSetting('coverArt', !settings.coverArt);
+      toast(`Cover-art button ${settings.coverArt ? 'on' : 'off'} (reload to apply)`);
+    });
+    GM_registerMenuCommand(
       `Locale override (current: ${settings.locale || 'storefront default'})`,
       () => {
         const v = window.prompt(
@@ -699,13 +903,22 @@
     document.body.appendChild(btn);
   }
 
-  /** On an album page, fetch (cached) and inject inline format badges. */
-  async function maybeBadges() {
-    if (!settings.showFormats || !settings.autoBadges) return;
+  /** On a supported page, fetch (cached) the entity and inject the inline header
+   *  UI: format badges (albums) + the action row. Best-effort — the floating
+   *  launcher still works on demand if nothing can be placed. */
+  async function maybeHeaderUI() {
     const page = parsePage();
-    if (!page || page.type !== 'album') return;
+    if (!page) return;
+    const wantBadges = settings.showFormats && settings.autoBadges && page.type === 'album';
+    const wantActions =
+      settings.showBarcodeIsrc ||
+      settings.coverArt ||
+      (settings.harmonyLookup && page.type === 'album');
+    if (!wantBadges && !wantActions) return;
     try {
-      injectBadges(await fetchEntity(page));
+      const model = await fetchEntity(page);
+      if (page.type === 'album') injectBadges(model);
+      injectActions(model, page);
     } catch {
       /* token/API not ready or failed — launcher still works on demand */
     }
@@ -716,13 +929,17 @@
   function onRoute() {
     if (location.pathname === lastPath) return;
     lastPath = location.pathname;
-    document.querySelector('.itam-badges')?.remove(); // clear stale badges from the previous view
+    // Clear stale inline UI from the previous view.
+    document.querySelector('.itam-badges')?.remove();
+    document.querySelector('.itam-inline-actions')?.remove();
     ensureLauncher();
-    // The new view renders asynchronously; retry badge placement a few times.
+    // The new view renders asynchronously; retry placement a few times.
     let tries = 0;
     const tick = setInterval(() => {
-      maybeBadges();
-      if (document.querySelector('.itam-badges') || ++tries > 8) clearInterval(tick);
+      maybeHeaderUI();
+      const placed =
+        document.querySelector('.itam-inline-actions') || document.querySelector('.itam-badges');
+      if (placed || ++tries > 8) clearInterval(tick);
     }, 600);
   }
 
