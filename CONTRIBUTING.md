@@ -60,6 +60,16 @@ Bump `@version` (managers only offer updates when the version increases) and
 describe the change in the PR. Keep `@downloadURL`/`@updateURL` pointing at the
 script's slug.
 
+## Private (unlisted) scripts
+
+Drop an empty file named **`.privatescript`** into a `scripts/<slug>/` folder to
+keep that script out of the published collection. Such a folder is **excluded
+from the install index** and is **not shipped to the public site at all** — it
+stays only in the development repository. Use this for work-in-progress or
+personal scripts you don't want publicly listed or downloadable. (A private
+script still needs valid metadata; point its `@downloadURL`/`@updateURL` at
+wherever you actually distribute it, if anywhere.)
+
 ## Style
 
 - Plain JavaScript wrapped in an IIFE; no transpilation.

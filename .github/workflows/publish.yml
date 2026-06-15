@@ -1,0 +1,112 @@
+# Publish the public site/source mirror.
+#
+# This repository (Userscripts-dev) is PRIVATE — day-to-day development happens
+# here. The PUBLIC repository Skriptey/Userscripts is a generated mirror that
+# serves the install index (GitHub Pages) and hosts issues. On every push to
+# main, this workflow copies the tracked tree to the public repo, authored as
+# KodeerderMannetjie and pushed with a short-lived GitHub App token — so the
+# public footprint never shows this repo's authors, and no long-lived
+# credential is ever stored (the org disables deploy keys in favour of Apps).
+#
+# Differences applied to the public mirror:
+#   - .github/CODEOWNERS is rewritten to drop non-public org members
+#   - dev-only paths are removed (this workflow, Dependabot config, .claude/)
+#   - any script folder carrying a .privatescript marker is stripped
+#
+# Setup (one time): create a GitHub App (Contents: write) installed on the
+# public repo, then add its App ID and private key here as the repo secrets
+# PUBLISHER_APP_ID and PUBLISHER_APP_PRIVATE_KEY. Until both exist, this
+# workflow no-ops.
+name: Publish to public site
+
+on:
+  push:
+    branches: [main]
+  workflow_dispatch:
+
+concurrency:
+  group: publish-public
+  cancel-in-progress: true
+
+permissions:
+  contents: read
+
+jobs:
+  publish:
+    name: Mirror to public repo
+    runs-on: ubuntu-latest
+    steps:
+      # Skip cleanly (not fail) when the App credentials haven't been added yet.
+      - name: Gate on publisher credentials
+        id: gate
+        env:
+          APP_ID: ${{ secrets.PUBLISHER_APP_ID }}
+          APP_KEY: ${{ secrets.PUBLISHER_APP_PRIVATE_KEY }}
+        run: |
+          if [ -z "$APP_ID" ] || [ -z "$APP_KEY" ]; then
+            echo "::notice::Publisher App credentials not configured — skipping publish."
+            echo "ok=false" >> "$GITHUB_OUTPUT"
+          else
+            echo "ok=true" >> "$GITHUB_OUTPUT"
+          fi
+
+      # Mint a short-lived installation token scoped to the public repo only.
+      - name: Generate App token
+        id: app-token
+        if: steps.gate.outputs.ok == 'true'
+        uses: actions/create-github-app-token@v1
+        with:
+          app-id: ${{ secrets.PUBLISHER_APP_ID }}
+          private-key: ${{ secrets.PUBLISHER_APP_PRIVATE_KEY }}
+          owner: Skriptey
+          repositories: Userscripts
+
+      - name: Checkout dev repo
+        if: steps.gate.outputs.ok == 'true'
+        uses: actions/checkout@v4
+
+      - name: Mirror tracked tree to public repo
+        if: steps.gate.outputs.ok == 'true'
+        env:
+          GH_TOKEN: ${{ steps.app-token.outputs.token }}
+        run: |
+          set -euo pipefail
+
+          # 1) Export this repo's tracked files (no .git, no untracked/ignored).
+          rm -rf /tmp/devtree && mkdir -p /tmp/devtree
+          git archive --format=tar HEAD | tar -x -C /tmp/devtree
+
+          # 2) Public-mirror differences.
+          printf '%s\n' "# Changes require an org owner's review." '* @KodeerderMannetjie' \
+            > /tmp/devtree/.github/CODEOWNERS
+          rm -f /tmp/devtree/.github/workflows/publish.yml
+          rm -f /tmp/devtree/.github/dependabot.yml
+          # .claude/ is private dev context (house rules + memory) — never public.
+          rm -rf /tmp/devtree/.claude
+          # Private scripts: any scripts/<slug>/ carrying a `.privatescript`
+          # marker is removed entirely, so it never ships to the public repo
+          # (it lives only in this private dev repo).
+          if [ -d /tmp/devtree/scripts ]; then
+            find /tmp/devtree/scripts -mindepth 2 -maxdepth 2 -name .privatescript -printf '%h\n' \
+              | while read -r d; do
+                  echo "Excluding private script: ${d#/tmp/devtree/}"
+                  rm -rf "$d"
+                done
+          fi
+
+          # 3) Clone the public repo and replace its content with the dev tree.
+          git clone "https://x-access-token:${GH_TOKEN}@github.com/Skriptey/Userscripts.git" /tmp/pub
+          cd /tmp/pub
+          find . -mindepth 1 -maxdepth 1 ! -name .git -exec rm -rf {} +
+          cp -a /tmp/devtree/. .
+
+          # 4) Commit + push as KodeerderMannetjie (only if something changed).
+          git config user.name "KodeerderMannetjie"
+          git config user.email "293801709+KodeerderMannetjie@users.noreply.github.com"
+          git add -A
+          if git diff --cached --quiet; then
+            echo "No changes to publish."
+          else
+            git commit -m "Publish from Userscripts-dev@${GITHUB_SHA:0:7}"
+            git push origin HEAD:main
+          fi

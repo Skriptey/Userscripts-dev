@@ -4,9 +4,12 @@ In-repo Claude memory: **committed and portable across devices** (clone the repo
 get the memory). Read this at the start of a session. Add new durable facts as
 `.claude/memory/<slug>.md` and a one-line pointer here.
 
-⚠️ **Public repo** — everything here is world-readable. Non-sensitive project
-facts only; never secrets, tokens, or private notes.
+This repo is **PRIVATE** and `.claude/` is **not mirrored** to the public repo,
+so memory may hold internal project context — but still **never commit real
+secrets** (tokens, keys, passwords) as a matter of hygiene.
 
+- [Split-repo architecture](split-repo-architecture.md) — PRIVATE dev repo + generated PUBLIC mirror auto-published as KodeerderMannetjie via deploy key; Free-plan constraints. Read before any repo/CI/Pages/publish work
+- [Private scripts](private-scripts.md) — `.privatescript` marker excludes a script from the index AND the public mirror
 - [Project setup & stack](project-setup.md) — structure, plain-JS decision, GPL-3.0, Pages distribution, security stack, pinned action versions
 - [Claude in-repo convention](claude-in-repo-convention.md) — Claude context + memory live in `.claude/`, committed; public-repo caveat
 - [Bunkr download mechanism](bunkr-download-mechanism.md) — how BunkrDL resolves Bunkr files (advanced-view manifest + apidl \_001_v2 + XOR + get.bunkrr.su referer); verified live; read before fixing BunkrDL

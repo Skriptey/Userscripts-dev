@@ -43,6 +43,11 @@ function findScripts() {
     // Example/template scripts stay in the repo (CONTRIBUTING points new authors
     // at them) but are NOT listed on the Pages install index.
     if (/^example/i.test(slug)) continue;
+    // Private scripts: a folder containing a `.privatescript` marker is excluded
+    // from the install index. The publish workflow additionally strips such
+    // folders from the public mirror entirely, so the script never ships
+    // publicly — it lives only in the private dev repo.
+    if (existsSync(join(dir, '.privatescript'))) continue;
     const preferred = join(dir, `${slug}.user.js`);
     const file = existsSync(preferred)
       ? preferred
