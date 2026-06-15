@@ -105,3 +105,39 @@ end users' browsers, also check that a script does not inject unsafe HTML/JS
 (no `innerHTML`/`insertAdjacentHTML` with untrusted page data without
 sanitising), does not exfiltrate page data, requests the **minimum** `@grant`s,
 and only uses `@require` with a **pinned, trusted, versioned** URL.
+
+## ⭐ Standing task — branch naming: userscript work on `script/…` branches
+
+Any work that changes a **specific userscript** goes on a branch named
+**`script/<slug>`** — the script's `scripts/<slug>/` folder name, lower-cased
+(e.g. `script/bunkerdl`). For a specific piece of functionality, add a trailing
+`/<description>` (e.g. `script/bunkerdl/security-patch`,
+`script/bunkerdl/per-item-buttons`). Work that doesn't target a userscript uses
+another prefix instead (e.g. `chore/…`, `repo/…`, `docs/…`). Never commit
+straight to `main` — branch, then PR (see the git-safety rules).
+
+## ⭐ Standing task — track every change with a GitHub Issue + atomic commits
+
+Every change is tracked by a **GitHub Issue** and lands as its own commit:
+
+- **One issue per change.** Open a GitHub Issue describing the work, labelled
+  with the **userscript it relates to** — the label name is the script's
+  `scripts/<slug>/` folder name (e.g. `BunkerDL`). Create the label once if
+  missing:
+  `gh label create "<slug>" --color C8A4D0 --description "Relates to the <slug> userscript"`.
+  A change that doesn't relate to a userscript uses another appropriate label
+  (e.g. `documentation`, `enhancement`) or none.
+- **Commit individually.** One logical change per commit — don't batch unrelated
+  edits. Reference the issue in the commit (`… (#NN)` / `Refs #NN`); use
+  `Closes #NN` on the commit or PR that completes it.
+- **Update the issue thoroughly** — what changed and why, with the linked
+  commits/PRs — and close it when the work lands.
+
+## ⭐ Standing task — label PRs by the userscript(s) they change
+
+A PR's labels must include **one label per userscript it changes** — a label
+(the `scripts/<slug>/` folder name) for every `scripts/<slug>/…` file the PR
+touches; multiple userscripts → multiple labels. Create any missing label first
+(`gh label create …`). A PR that changes no userscript uses another appropriate
+label (e.g. `documentation`, `tooling`) or none. Set labels at creation:
+`gh pr create … --label "<slug>"` (repeat `--label` per userscript).
