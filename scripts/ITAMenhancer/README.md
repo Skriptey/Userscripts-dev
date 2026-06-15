@@ -34,8 +34,15 @@ cross-service lookup**, and **cover-art download**.
 - **Harmony lookup** — opens a [Harmony](https://harmony.pulsewidth.org.uk/)
   release lookup for the album with the main providers pre-selected and the
   album's UPC pre-filled (album pages).
-- **Cover-art download** — saves the **highest-resolution** cover art as
-  `<artist> - <album>_cover.jpg`.
+- **Cover-art download** — saves the **highest-resolution** static cover as
+  `<artist> - <album>_cover.jpg`. When the album has **animated (motion)
+  artwork**, the button becomes a dropdown — **Static**, **Square animated**,
+  **Vertical animated**, or **All**. Animated covers download as `.mp4`
+  (Apple serves them as unencrypted fMP4 over HLS). **All** bundles everything
+  into `<artist> - <album>_CoverArt.zip` at the **L** resolution; at **XL/Max**
+  the (huge) animated files save separately instead of zipping. Resolution is
+  set via the **Animated cover-art resolution** menu item (**L** 1080 ·
+  **XL** 2160 · **Max** highest).
 - Works on **album**, **song**, and **music-video** pages, across all storefronts,
   and follows Apple Music's in-app (single-page) navigation. The floating
   launcher is always available as a fallback if Apple's layout shifts.
@@ -50,7 +57,8 @@ Open your userscript manager's menu (its toolbar icon, on an Apple Music page):
 | Show barcodes (UPC) & ISRCs    | `on`               | Master toggle for the barcode + per-track ISRC section (and the header button). |
 | Inline format badges           | `on`               | Sub-option of _Show audio formats_: also inject badges near the album title.    |
 | Integrate Harmony lookup       | `on`               | The **Harmony ↗** header/panel button (album cross-service lookup).             |
-| Download cover art button      | `on`               | The **Download cover art** header/panel button (highest-resolution).            |
+| Download cover art button      | `on`               | The **Download cover art** header/panel control (static + animated dropdown).   |
+| Animated cover-art resolution  | `L`                | Cycle **L** (1080) → **XL** (2160) → **Max** (highest). XL/Max are very large.  |
 | Locale override                | storefront default | Apple Music locale (e.g. `en-US`, `ja-JP`) for the API.                         |
 | Clear cached Apple Music token | —                  | Forget the cached developer token (re-captured on next use).                    |
 
@@ -75,13 +83,16 @@ Apple's catalog API with **two** tokens, and ITAM Enhancer reuses the player's
   token; it rides alongside it.
 
 One request returns everything:
-`GET https://amp-api.music.apple.com/v1/catalog/<cc>/<type>s/<id>?include=tracks`
+`GET https://amp-api.music.apple.com/v1/catalog/<cc>/<type>s/<id>?include=tracks&extend=editorialVideo`
 → `attributes.audioTraits` (formats), `attributes.upc` (barcode),
 `relationships.tracks.data[].attributes.isrc`, `attributes.artwork` (the cover-art
-URL template, expanded to its native max resolution for download), plus
-label/copyright/dates. The call uses `GM_xmlhttpRequest` (cross-origin + lets us
-set `Origin`); cover art is fetched the same way from `*.mzstatic.com`. The
-Harmony button just opens a URL (no extra network access).
+URL template, expanded to its native max resolution), `attributes.editorialVideo`
+(animated/motion artwork — HLS streams), plus label/copyright/dates. The call uses
+`GM_xmlhttpRequest` (cross-origin + lets us set `Origin`); static art is fetched
+the same way from `*.mzstatic.com`. **Animated artwork** is unencrypted fMP4 over
+HLS on `mvod.itunes.apple.com`: a variant is chosen by the L/XL/Max setting, then
+the init + media segments are concatenated into a playable `.mp4` (no decrypt or
+transcode). The Harmony button just opens a URL (no extra network access).
 
 If it breaks: Apple may rotate the token location or API shape — check
 `getDevToken`/`scrapeBundleToken` and `fetchEntity`/`parseEntity`. Apple Music's
@@ -105,14 +116,18 @@ reused):
   `GM_addStyle` (UI), `GM_setClipboard` (copy buttons), `GM_getValue`/`GM_setValue`
   (settings + token cache), `GM_registerMenuCommand` (settings), `GM_notification`
   (toasts), `unsafeWindow` (read the page's MusicKit tokens).
-- **`@connect amp-api.music.apple.com`** (the catalog API) and **`@connect
-mzstatic.com`** (downloading cover art) are the only cross-origin hosts. The app
-  bundle is fetched same-origin; the Harmony button opens a URL (no fetch).
+- **Cross-origin hosts (`@connect`):** `amp-api.music.apple.com` (catalog API),
+  `mzstatic.com` (static cover art), `itunes.apple.com` (animated-artwork HLS on
+  `mvod.itunes.apple.com`). The app bundle is fetched same-origin; the Harmony
+  button opens a URL (no fetch).
+- **`@require`:** [JSZip 3.10.1](https://cdnjs.cloudflare.com/ajax/libs/jszip/3.10.1/jszip.min.js)
+  from cdnjs (pinned, immutable versioned URL) — only used to bundle the "All"
+  cover-art ZIP. No remote code is fetched at runtime.
 - **No data exfiltration / no unsafe DOM:** the captured tokens are sent only to
   Apple's own API; all UI is built with `textContent` (no `innerHTML`). The
   developer token is cached locally (GM storage); the user token is read per
-  session and never stored. Cover art is downloaded straight to the user's
-  machine; nothing is sent to any third party.
+  session and never stored. Cover art (static and animated) is downloaded straight
+  to the user's machine; nothing is sent to any third party.
 
 ## License
 

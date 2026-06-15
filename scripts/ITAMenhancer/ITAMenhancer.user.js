@@ -1,8 +1,8 @@
 // ==UserScript==
 // @name          ITAM Enhancer
 // @namespace     https://github.com/Skriptey/Userscripts
-// @version       1.1.0
-// @description   iTunes/Apple Music Enhancer — shows audio formats, barcodes (UPC) and per-track ISRCs with one-click copy and a MagicISRC link, adds inline album-header buttons, a Harmony cross-service lookup, and cover-art download, on music.apple.com pages.
+// @version       1.2.0
+// @description   iTunes/Apple Music Enhancer — shows audio formats, barcodes (UPC) and per-track ISRCs with one-click copy and a MagicISRC link, adds inline album-header buttons, a Harmony cross-service lookup, and cover-art download (static + animated/motion artwork), on music.apple.com pages.
 // @author        Skriptey
 // @license       GPL-3.0-or-later
 // @match         https://music.apple.com/*
@@ -16,8 +16,10 @@
 // @grant         GM_getValue
 // @grant         GM_setValue
 // @grant         GM_notification
+// @require       https://cdnjs.cloudflare.com/ajax/libs/jszip/3.10.1/jszip.min.js
 // @connect       amp-api.music.apple.com
 // @connect       mzstatic.com
+// @connect       itunes.apple.com
 // @icon          https://music.apple.com/assets/favicon/favicon-180-f10a76334177ea08c0b3b35b0269fe16.png
 // @homepageURL   https://github.com/Skriptey/Userscripts/tree/main/scripts/ITAMenhancer
 // @supportURL    https://github.com/Skriptey/Userscripts/issues
@@ -70,14 +72,20 @@
 //     `Origin: https://music.apple.com`, via GM_xmlhttpRequest (cross-origin and
 //     lets us set Origin). The single response carries `attributes.audioTraits`
 //     (formats), `attributes.upc` (barcode), `relationships.tracks.data[]
-//     .attributes.isrc`, `attributes.artwork` (cover-art URL template), plus
-//     label/copyright/dates/Mastered-for-iTunes.
+//     .attributes.isrc`, `attributes.artwork` (cover-art URL template),
+//     `attributes.editorialVideo` (motion-artwork HLS streams; albums need
+//     `extend=editorialVideo`), plus label/copyright/dates/Mastered-for-iTunes.
 //  3. UI — every feature is independently toggleable from the userscript manager's
 //     menu (GM_registerMenuCommand, persisted via GM_get/setValue):
 //       • Inline album-header buttons, anchored after the format badges/title:
-//         "Barcode & ISRCs" (opens the panel), "Download cover art" (saves the
-//         highest-resolution artwork as a file), and "Harmony ↗" (opens a Harmony
+//         "Barcode & ISRCs" (opens the panel), "Download cover art" (static
+//         highest-res; becomes a dropdown — Static / Square / Vertical / All —
+//         when the album has motion artwork), and "Harmony ↗" (opens a Harmony
 //         cross-service release lookup for the album, pre-filled with its UPC).
+//         Motion artwork is unencrypted fMP4 over HLS: we pick a variant by the
+//         L/XL/Max resolution setting, then concatenate init + media segments to
+//         a playable .mp4 (no decrypt/transcode). "All" → a ZIP at L, or separate
+//         files at XL/Max (the 2160 videos are too large to ZIP in-page).
 //       • A details panel (formats, barcode, metadata, a track table with ISRCs,
 //         one-click copy, MagicISRC + Harmony links, "copy as JSON").
 //       • Optional inline format badges near the title.
@@ -97,6 +105,8 @@
 
 (function () {
   'use strict';
+
+  /* global JSZip */ // provided by the pinned @require (cdnjs jszip 3.10.1)
 
   // Belt-and-braces guard: the manager's @exclude-match plus an explicit check
   // for Apple Music's commerce iframe (same origin) so we don't run twice.
@@ -148,7 +158,8 @@
     showBarcodeIsrc: true, // FEATURE: barcode (UPC) + per-track ISRCs (in the panel)
     autoBadges: true, // sub-option of showFormats: also inject badges inline near the title
     harmonyLookup: true, // FEATURE: "Harmony ↗" header/panel button (album cross-service lookup)
-    coverArt: true, // FEATURE: "Download cover art" header/panel button (highest-resolution)
+    coverArt: true, // FEATURE: "Download cover art" header/panel button (static + animated)
+    motionRes: 'L', // animated cover-art resolution: 'L' (1080) | 'XL' (2160) | 'Max' (highest)
     locale: '', // optional Apple Music locale (e.g. "en-US"); '' = storefront default
   };
   const settings = loadSettings();
@@ -328,6 +339,171 @@
     }
   }
 
+  // --- Animated (motion) cover art: HLS → concatenated fMP4 -----------------
+  // Apple serves motion artwork as UNENCRYPTED fMP4 over HLS, so downloading is
+  // a plain byte-concatenation of the init segment + media segments (no decrypt,
+  // no transcode). See parseMaster/pickVariant/parseMedia + downloadMotionBlob.
+
+  /** GET text cross-origin via GM_xmlhttpRequest. */
+  function fetchText(url) {
+    return new Promise((resolve, reject) => {
+      GM_xmlhttpRequest({
+        method: 'GET',
+        url,
+        onload: (r) =>
+          r.status >= 200 && r.status < 300
+            ? resolve(r.responseText)
+            : reject(new Error(`HTTP ${r.status}`)),
+        onerror: () => reject(new Error('network error')),
+        ontimeout: () => reject(new Error('timeout')),
+      });
+    });
+  }
+
+  /** GET binary cross-origin via GM_xmlhttpRequest as an ArrayBuffer. */
+  function fetchArrayBuffer(url) {
+    return new Promise((resolve, reject) => {
+      GM_xmlhttpRequest({
+        method: 'GET',
+        url,
+        responseType: 'arraybuffer',
+        onload: (r) =>
+          r.status >= 200 && r.status < 300 && r.response
+            ? resolve(r.response)
+            : reject(new Error(`HTTP ${r.status}`)),
+        onerror: () => reject(new Error('network error')),
+        ontimeout: () => reject(new Error('timeout')),
+      });
+    });
+  }
+
+  /** The album's cover-art sources: static JPEG + the two motion HLS streams
+   *  (square 1:1, vertical 3:4). Any may be null. */
+  function coverSources(model) {
+    const ev = model.editorialVideo || {};
+    const pick = (...keys) => {
+      for (const k of keys) if (ev[k] && ev[k].video) return ev[k].video;
+      return null;
+    };
+    return {
+      static: maxArtworkUrl(model.artwork),
+      square: pick('motionSquareVideo1x1', 'motionDetailSquare'),
+      vertical: pick('motionTallVideo3x4', 'motionDetailTall'),
+    };
+  }
+
+  /** Parse an HLS master playlist into variants [{w,h,bw,url}]. */
+  function parseMaster(text, base) {
+    const lines = text.split(/\r?\n/);
+    const out = [];
+    for (let i = 0; i < lines.length; i++) {
+      if (!lines[i].startsWith('#EXT-X-STREAM-INF')) continue;
+      const res = lines[i].match(/RESOLUTION=(\d+)x(\d+)/);
+      const bw = lines[i].match(/BANDWIDTH=(\d+)/);
+      const uri = (lines[i + 1] || '').trim();
+      if (uri && !uri.startsWith('#')) {
+        out.push({
+          w: res ? +res[1] : 0,
+          h: res ? +res[2] : 0,
+          bw: bw ? +bw[1] : 0,
+          url: new URL(uri, base).href,
+        });
+      }
+    }
+    return out;
+  }
+
+  /** Pick a variant by resolution preference: L≈1080, XL≈2160, Max=highest. */
+  function pickVariant(variants, pref) {
+    if (!variants.length) return null;
+    if (pref === 'Max') return variants.slice().sort((a, b) => b.w * b.h - a.w * a.h)[0];
+    const target = pref === 'XL' ? 2160 : 1080;
+    return variants
+      .slice()
+      .sort((a, b) => Math.abs(a.w - target) - Math.abs(b.w - target) || b.w - a.w)[0];
+  }
+
+  /** Parse an HLS media playlist into { init, segments } as absolute URLs. */
+  function parseMedia(text, base) {
+    const mapM = text.match(/#EXT-X-MAP:URI="([^"]+)"/);
+    const segments = text
+      .split(/\r?\n/)
+      .map((l) => l.trim())
+      .filter((l) => l && !l.startsWith('#'))
+      .map((u) => new URL(u, base).href);
+    return { init: mapM ? new URL(mapM[1], base).href : null, segments };
+  }
+
+  /** Download one motion-artwork video as a concatenated fMP4 Blob (highest
+   *  variant per `pref`). */
+  async function downloadMotionBlob(masterUrl, pref) {
+    const masterText = await fetchText(masterUrl);
+    let mediaUrl = masterUrl;
+    if (masterText.includes('#EXT-X-STREAM-INF')) {
+      const chosen = pickVariant(parseMaster(masterText, masterUrl), pref);
+      if (chosen) mediaUrl = chosen.url;
+    }
+    const { init, segments } = parseMedia(await fetchText(mediaUrl), mediaUrl);
+    const parts = [];
+    if (init) parts.push(new Uint8Array(await fetchArrayBuffer(init)));
+    for (const seg of segments) parts.push(new Uint8Array(await fetchArrayBuffer(seg)));
+    return new Blob(parts, { type: 'video/mp4' });
+  }
+
+  /** Download a single animated cover ('square'|'vertical') at the chosen res. */
+  async function downloadMotion(model, kind) {
+    const url = coverSources(model)[kind === 'vertical' ? 'vertical' : 'square'];
+    if (!url) return toast('Not available for this album');
+    toast(`Downloading ${kind} animated cover…`);
+    try {
+      const blob = await downloadMotionBlob(url, settings.motionRes);
+      downloadBlob(blob, `${safeName(model.artist)} - ${safeName(model.name)}_cover_${kind}.mp4`);
+      toast(`${kind[0].toUpperCase() + kind.slice(1)} cover saved ✓`);
+    } catch (err) {
+      toast(`Failed: ${err.message}`);
+    }
+  }
+
+  /** "Download all": at L → one ZIP; at XL/Max → animated saved as separate
+   *  files (the ~360 MB 2160 videos are too large to ZIP safely in-page). */
+  async function downloadAllArt(model) {
+    const src = coverSources(model);
+    const artist = safeName(model.artist);
+    const name = safeName(model.name);
+    const motions = [
+      ['square', src.square],
+      ['vertical', src.vertical],
+    ].filter(([, u]) => u);
+    if (settings.motionRes === 'L') {
+      toast('Building cover-art ZIP…');
+      try {
+        const zip = new JSZip();
+        if (src.static) zip.file('cover.jpg', await fetchBlob(src.static));
+        for (const [kind, url] of motions) {
+          zip.file(`cover_${kind}.mp4`, await downloadMotionBlob(url, 'L'));
+        }
+        downloadBlob(await zip.generateAsync({ type: 'blob' }), `${artist} - ${name}_CoverArt.zip`);
+        toast('Cover-art ZIP saved ✓');
+      } catch (err) {
+        toast(`ZIP failed: ${err.message}`);
+      }
+    } else {
+      toast(`Saving separately — ${settings.motionRes} is too large to ZIP…`);
+      try {
+        if (src.static) downloadBlob(await fetchBlob(src.static), `${artist} - ${name}_cover.jpg`);
+        for (const [kind, url] of motions) {
+          downloadBlob(
+            await downloadMotionBlob(url, settings.motionRes),
+            `${artist} - ${name}_cover_${kind}.mp4`,
+          );
+        }
+        toast('Cover art saved (separate files) ✓');
+      } catch (err) {
+        toast(`Failed: ${err.message}`);
+      }
+    }
+  }
+
   // -------------------------------------------------------------------------
   //  Section 3 — token capture (reuse the player's native tokens)
   // -------------------------------------------------------------------------
@@ -436,7 +612,10 @@
     const userToken = getUserToken(); // may be null (logged out)
     const plural = page.type + 's'; // album→albums, song→songs, music-video→music-videos
     const params = new URLSearchParams();
-    if (page.type === 'album') params.set('include', 'tracks');
+    if (page.type === 'album') {
+      params.set('include', 'tracks');
+      params.set('extend', 'editorialVideo'); // motion artwork URLs (HLS)
+    }
     if (settings.locale) params.set('l', settings.locale);
     const qs = params.toString() ? `?${params}` : '';
     const json = await apiGet(
@@ -468,6 +647,7 @@
       masteredForItunes: a.isMasteredForItunes,
       formats: formatBadges(a.audioTraits),
       artwork: a.artwork || null, // { url: "…/{w}x{h}…", width, height, … }
+      editorialVideo: a.editorialVideo || null, // motion artwork (HLS) — albums only
       tracks: [],
     };
 
@@ -535,6 +715,15 @@
       border-radius:8px; padding:6px 12px; font:600 12px/1 system-ui,-apple-system,sans-serif; }
     .itam-chip:hover { background:#fa2d48; color:#fff; border-color:#fa2d48; }
     .itam-chip[disabled] { opacity:.6; cursor:default; pointer-events:none; }
+    .itam-dd { position:relative; display:inline-block; }
+    .itam-dd-menu { display:none; position:absolute; z-index:2147483647; top:calc(100% + 4px); left:0;
+      min-width:184px; background:#1c1c1e; color:#f2f2f7; border:1px solid #3a3a3c; border-radius:10px;
+      padding:4px; box-shadow:0 12px 34px rgba(0,0,0,.5); }
+    .itam-dd.open .itam-dd-menu { display:block; }
+    .itam-dd-item { display:block; width:100%; text-align:left; background:none; border:0; color:inherit;
+      padding:7px 11px; border-radius:7px; cursor:pointer; white-space:nowrap;
+      font:13px system-ui,-apple-system,sans-serif; }
+    .itam-dd-item:hover { background:#fa2d48; color:#fff; }
     .itam-overlay { position:fixed; inset:0; z-index:2147483647; background:rgba(0,0,0,.55);
       display:flex; align-items:flex-start; justify-content:center; padding:5vh 12px; }
     .itam-panel { width:760px; max-width:96vw; max-height:90vh; overflow:auto;
@@ -560,6 +749,7 @@
     .itam-foot { margin-top:10px; font-size:11px; color:#8e8e93; }
     @media (prefers-color-scheme: light) {
       .itam-panel { background:#fff; color:#1c1c1e; border-color:#d1d1d6; }
+      .itam-dd-menu { background:#fff; color:#1c1c1e; border-color:#d1d1d6; }
       .itam-panel h3 { color:#6c6c70; }
       .itam-row b { color:#6c6c70; }
       .itam-btn { background:#f2f2f7; color:#1c1c1e; border-color:#d1d1d6; }
@@ -578,6 +768,54 @@
     for (const f of formats) {
       wrap.append(el('span', { class: `itam-badge${f.premium ? ' premium' : ''}`, text: f.label }));
     }
+    return wrap;
+  }
+
+  /** Build the cover-art control: a single "Download cover art" button when only
+   *  static art exists, or a dropdown (Static / Square / Vertical / All) when the
+   *  album also has motion artwork. `btnClass` styles the trigger for the header
+   *  (`itam-chip`) or the panel (`itam-btn`). Returns null if there's no art. */
+  function coverArtControl(model, btnClass) {
+    const src = coverSources(model);
+    const opts = [];
+    if (src.static) opts.push(['Static cover art', () => downloadCoverArt(model)]);
+    if (src.square) opts.push(['Square animated', () => downloadMotion(model, 'square')]);
+    if (src.vertical) opts.push(['Vertical animated', () => downloadMotion(model, 'vertical')]);
+    if (src.square || src.vertical) opts.push(['All cover art', () => downloadAllArt(model)]);
+    if (!opts.length) return null;
+    if (opts.length === 1) {
+      return el('button', {
+        class: btnClass,
+        text: 'Download cover art',
+        title: 'Save the highest-resolution cover art',
+        onclick: opts[0][1],
+      });
+    }
+    const wrap = el('div', { class: 'itam-dd' });
+    const trigger = el('button', {
+      class: btnClass,
+      text: 'Download cover art ▾',
+      title: 'Static + animated (motion) cover art',
+    });
+    trigger.addEventListener('click', (e) => {
+      e.stopPropagation();
+      wrap.classList.toggle('open');
+    });
+    const menu = el('div', { class: 'itam-dd-menu' });
+    for (const [label, fn] of opts) {
+      menu.append(
+        el('button', {
+          class: 'itam-dd-item',
+          text: label,
+          onclick: (e) => {
+            e.stopPropagation();
+            wrap.classList.remove('open');
+            fn();
+          },
+        }),
+      );
+    }
+    wrap.append(trigger, menu);
     return wrap;
   }
 
@@ -609,9 +847,8 @@
   function injectActions(model, page) {
     const isAlbum = page && page.type === 'album';
     const wantBarcode = settings.showBarcodeIsrc;
-    const wantCover = settings.coverArt && !!maxArtworkUrl(model.artwork);
     const wantHarmony = settings.harmonyLookup && isAlbum;
-    if (!wantBarcode && !wantCover && !wantHarmony) return;
+    if (!wantBarcode && !settings.coverArt && !wantHarmony) return;
     if (document.querySelector('.itam-inline-actions')) return; // already shown
     const anchor = findTitleAnchor(model.name);
     if (!anchor) return;
@@ -627,15 +864,9 @@
         }),
       );
     }
-    if (wantCover) {
-      row.append(
-        el('button', {
-          class: 'itam-chip',
-          text: 'Download cover art',
-          title: 'Save the highest-resolution cover art',
-          onclick: () => downloadCoverArt(model),
-        }),
-      );
+    if (settings.coverArt) {
+      const ctrl = coverArtControl(model, 'itam-chip'); // dropdown if motion art exists
+      if (ctrl) row.append(ctrl);
     }
     if (wantHarmony) {
       row.append(
@@ -647,6 +878,7 @@
         }),
       );
     }
+    if (!row.children.length) return; // nothing applied (e.g. album exposes no art)
     (document.querySelector('.itam-badges') || anchor).insertAdjacentElement('afterend', row);
   }
 
@@ -743,14 +975,9 @@
         actions.append(magic);
       }
     }
-    if (settings.coverArt && maxArtworkUrl(model.artwork)) {
-      actions.append(
-        el('button', {
-          class: 'itam-btn',
-          text: 'Download cover art',
-          onclick: () => downloadCoverArt(model),
-        }),
-      );
+    if (settings.coverArt) {
+      const ctrl = coverArtControl(model, 'itam-btn'); // dropdown if motion art exists
+      if (ctrl) actions.append(ctrl);
     }
     if (settings.harmonyLookup && model.kind === 'album') {
       const harmony = el('a', {
@@ -851,6 +1078,11 @@
     GM_registerMenuCommand(`Download cover art button: ${settings.coverArt ? 'on' : 'off'}`, () => {
       saveSetting('coverArt', !settings.coverArt);
       toast(`Cover-art button ${settings.coverArt ? 'on' : 'off'} (reload to apply)`);
+    });
+    GM_registerMenuCommand(`Animated cover-art resolution: ${settings.motionRes}`, () => {
+      const next = { L: 'XL', XL: 'Max', Max: 'L' }[settings.motionRes] || 'L';
+      saveSetting('motionRes', next);
+      toast(`Resolution: ${next} — L=1080, XL=2160, Max=highest (≫ size at XL/Max)`);
     });
     GM_registerMenuCommand(
       `Locale override (current: ${settings.locale || 'storefront default'})`,
@@ -957,6 +1189,11 @@
   hookHistory('replaceState');
   window.addEventListener('popstate', onRoute);
   setInterval(onRoute, 1500);
+
+  // Close any open cover-art dropdown when clicking elsewhere on the page.
+  document.addEventListener('click', () => {
+    document.querySelectorAll('.itam-dd.open').forEach((d) => d.classList.remove('open'));
+  });
 
   registerMenu();
   ensureLauncher();

@@ -50,9 +50,17 @@ Qobuz, Beatport, Discogs), with the album's barcode (UPC) pre-filled for a
 stronger match. Toggle it with "Integrate Harmony lookup".
 
 **Q. What quality is the downloaded cover art?**
-The highest resolution Apple exposes for that album (the artwork's native
-dimensions), saved as `<artist> - <album>_cover.jpg`. _(Animated/motion artwork
-download is planned.)_
+Static art is the highest resolution Apple exposes (the artwork's native
+dimensions), saved as `<artist> - <album>_cover.jpg`.
+
+**Q. Can I download animated (motion) cover art?**
+Yes — when an album has it, the **Download cover art** button becomes a dropdown:
+**Static**, **Square animated**, **Vertical animated**, or **All**. Animated
+covers save as `.mp4`. **All** bundles them into `<artist> - <album>_CoverArt.zip`
+(at the L resolution). Pick the resolution with the **Animated cover-art
+resolution** menu item — **L** (1080) / **XL** (2160) / **Max** (highest); note
+XL and Max are **very large** (hundreds of MB), so at those sizes the animated
+files download separately instead of zipping.
 
 **Q. It says it couldn't get the token.**
 Reload the page (the player must have initialised). If it persists, use the
