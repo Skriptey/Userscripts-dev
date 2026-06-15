@@ -1,0 +1,101 @@
+# ITAM Enhancer
+
+**iTunes / Apple Music Enhancer** — on [music.apple.com](https://music.apple.com)
+album, song and music-video pages it surfaces the data the web player already
+has but doesn't show: **available audio formats**, the **barcode (UPC)**, and
+**per-track ISRCs** — with one-click copy and a [MagicISRC](https://magicisrc.kepstin.ca/)
+link.
+
+## Install
+
+1. Install [Tampermonkey](https://www.tampermonkey.net/) or
+   [Violentmonkey](https://violentmonkey.github.io/).
+
+   ➡️ **[Install ITAM Enhancer](https://skriptey.github.io/Userscripts/ITAMenhancer/ITAMenhancer.user.js)**
+
+2. Open any Apple Music album and you're set — no login or configuration needed.
+
+## What it does
+
+- **Format badges** — shows the album's `audioTraits` as badges (Lossless,
+  Hi-Res Lossless, Dolby Atmos, Spatial Audio, …) inline near the title (toggle
+  in settings) and in the details panel.
+- **Details panel** — a floating **“ITAM ▾”** button (bottom-right) opens a panel
+  with: formats, **barcode (UPC)**, record label, copyright, release date,
+  Mastered-for-iTunes, and a **track table with ISRCs**.
+- **One-click copy** — copy the barcode, any single ISRC (click it), **all
+  ISRCs**, or the whole record **as JSON**.
+- **MagicISRC** — one click to open the album's ISRCs in kepstin's MagicISRC.
+- Works on **album**, **song**, and **music-video** pages, across all storefronts,
+  and follows Apple Music's in-app (single-page) navigation.
+
+## Settings
+
+Open your userscript manager's menu (its toolbar icon, on an Apple Music page):
+
+| Setting                        | Default            | Notes                                                                        |
+| ------------------------------ | ------------------ | ---------------------------------------------------------------------------- |
+| Show audio formats             | `on`               | Master toggle for the format badges (inline + in the panel).                 |
+| Show barcodes (UPC) & ISRCs    | `on`               | Master toggle for the barcode + per-track ISRC section.                      |
+| Inline format badges           | `on`               | Sub-option of _Show audio formats_: also inject badges near the album title. |
+| Locale override                | storefront default | Apple Music locale (e.g. `en-US`, `ja-JP`) for the API.                      |
+| Clear cached Apple Music token | —                  | Forget the cached developer token (re-captured on next use).                 |
+
+Each feature set can be turned on/off independently from the userscript manager's
+menu; the panel and badges render only the enabled sets.
+
+## How it works (for maintainers)
+
+Verified live against `amp-api` on 2026-06-15. Apple Music's web player calls
+Apple's catalog API with **two** tokens, and ITAM Enhancer reuses the player's
+**native** tokens — you never log in or paste anything:
+
+- **Developer token** (`Authorization: Bearer …`) — always required (identifies
+  the app); the MusicKit JWT (`iss: AMPWebPlay`, ES256). Captured from a valid
+  cache → the live `MusicKit.getInstance().developerToken` → failing that, by
+  scraping the app bundle (`/assets/index~*.js`, a `script[crossorigin]`). Cached
+  keyed by its own JWT `exp`, so the heavy bundle fetch is rare.
+- **Music-User-Token** (`Media-User-Token: …`) — optional; the logged-in user's
+  session, read from the MusicKit instance (cookie fallback) and sent **when
+  available** so account/region/library-gated content resolves. Logged out →
+  omitted (anonymous catalog is the fallback). It never replaces the developer
+  token; it rides alongside it.
+
+One request returns everything:
+`GET https://amp-api.music.apple.com/v1/catalog/<cc>/<type>s/<id>?include=tracks`
+→ `attributes.audioTraits` (formats), `attributes.upc` (barcode),
+`relationships.tracks.data[].attributes.isrc`, plus label/copyright/dates. The
+call uses `GM_xmlhttpRequest` (cross-origin + lets us set `Origin`).
+
+If it breaks: Apple may rotate the token location or API shape — check
+`getDevToken`/`scrapeBundleToken` and `fetchEntity`/`parseEntity`. Apple Music's
+DOM classes are volatile, so inline badge placement is best-effort (anchored to
+the heading text); the panel is the reliable path.
+
+## Attribution
+
+Original implementation — **no code copied** from the works that inspired it
+(both are unlicensed / all rights reserved, so their code is deliberately not
+reused):
+
+- **Apple Music Formats** by uh wot — <https://gist.github.com/uhwot/1b97f5b806fdf1424377ddb86446d912>
+  (itself based on [bunnykek/AppleMusic-Formats-Extension](https://github.com/bunnykek/AppleMusic-Formats-Extension))
+- **Apple Music Barcodes/ISRCs** by ToadKing — <https://github.com/ToadKing/apple-music-barcode-isrc>
+- **MagicISRC** by kepstin — <https://magicisrc.kepstin.ca/>
+
+## Security & permissions
+
+- **Grants:** `GM_xmlhttpRequest` (call amp-api with `Origin`/`Authorization`),
+  `GM_addStyle` (UI), `GM_setClipboard` (copy buttons), `GM_getValue`/`GM_setValue`
+  (settings + token cache), `GM_registerMenuCommand` (settings), `GM_notification`
+  (toasts), `unsafeWindow` (read the page's MusicKit tokens).
+- **`@connect amp-api.music.apple.com`** only — the sole cross-origin host. The
+  app bundle is fetched same-origin.
+- **No data exfiltration / no unsafe DOM:** the captured tokens are sent only to
+  Apple's own API; all UI is built with `textContent` (no `innerHTML`). The
+  developer token is cached locally (GM storage); the user token is read per
+  session and never stored.
+
+## License
+
+GPL-3.0-or-later — see the repository [LICENSE](../../LICENSE).

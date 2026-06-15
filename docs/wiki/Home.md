@@ -17,9 +17,10 @@ every line first.
 
 ## Scripts
 
-| Script                   | What it does                                                                          | Docs                              |
-| ------------------------ | ------------------------------------------------------------------------------------- | --------------------------------- |
-| **[BunkerDL](BunkerDL)** | Bulk-download Bunkr albums & balbums.st listings into size-capped ZIPs, rate-limited. | [BunkerDL](BunkerDL) · [FAQ](FAQ) |
+| Script                            | What it does                                                                              | Docs                                       |
+| --------------------------------- | ----------------------------------------------------------------------------------------- | ------------------------------------------ |
+| **[BunkerDL](BunkerDL)**          | Bulk-download Bunkr albums & balbums.st listings into size-capped ZIPs, rate-limited.     | [BunkerDL](BunkerDL) · [FAQ](FAQ)          |
+| **[ITAM Enhancer](ITAMenhancer)** | Apple Music: show audio formats, barcodes (UPC) & per-track ISRCs, with copy + MagicISRC. | [ITAM Enhancer](ITAMenhancer) · [FAQ](FAQ) |
 
 ## Help
 
