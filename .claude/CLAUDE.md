@@ -110,9 +110,9 @@ and only uses `@require` with a **pinned, trusted, versioned** URL.
 
 Any work that changes a **specific userscript** goes on a branch named
 **`script/<slug>`** — the script's `scripts/<slug>/` folder name, lower-cased
-(e.g. `script/bunkerdl`). For a specific piece of functionality, add a trailing
-`/<description>` (e.g. `script/bunkerdl/security-patch`,
-`script/bunkerdl/per-item-buttons`). Work that doesn't target a userscript uses
+(e.g. `script/bunkrdl`). For a specific piece of functionality, add a trailing
+`/<description>` (e.g. `script/bunkrdl/security-patch`,
+`script/bunkrdl/per-item-buttons`). Work that doesn't target a userscript uses
 another prefix instead (e.g. `chore/…`, `repo/…`, `docs/…`). Never commit
 straight to `main` — branch, then PR (see the git-safety rules).
 
@@ -122,7 +122,7 @@ Every change is tracked by a **GitHub Issue** and lands as its own commit:
 
 - **One issue per change.** Open a GitHub Issue describing the work, labelled
   with the **userscript it relates to** — the label name is the script's
-  `scripts/<slug>/` folder name (e.g. `BunkerDL`). Create the label once if
+  `scripts/<slug>/` folder name (e.g. `BunkrDL`). Create the label once if
   missing:
   `gh label create "<slug>" --color C8A4D0 --description "Relates to the <slug> userscript"`.
   A change that doesn't relate to a userscript uses another appropriate label

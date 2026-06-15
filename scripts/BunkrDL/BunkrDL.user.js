@@ -1,5 +1,5 @@
 // ==UserScript==
-// @name         BunkerDL — Bunkr bulk downloader
+// @name         BunkrDL — Bunkr bulk downloader
 // @namespace    https://github.com/Skriptey/Userscripts
 // @version      1.4.0
 // @description  Adds rate-limited bulk-download controls (by media type, bundled into size-capped ZIPs) to Bunkr albums and balbums.st listing pages.
@@ -67,17 +67,17 @@
 // @connect      bunkr.to
 // @connect      cdn.cr
 // @require      https://cdnjs.cloudflare.com/ajax/libs/jszip/3.10.1/jszip.min.js
-// @homepageURL  https://github.com/Skriptey/Userscripts/tree/main/scripts/BunkerDL
+// @homepageURL  https://github.com/Skriptey/Userscripts/tree/main/scripts/BunkrDL
 // @supportURL   https://github.com/Skriptey/Userscripts/issues
-// @downloadURL  https://skriptey.github.io/Userscripts/BunkerDL/BunkerDL.user.js
-// @updateURL    https://skriptey.github.io/Userscripts/BunkerDL/BunkerDL.user.js
+// @downloadURL  https://skriptey.github.io/Userscripts/BunkrDL/BunkrDL.user.js
+// @updateURL    https://skriptey.github.io/Userscripts/BunkrDL/BunkrDL.user.js
 // ==/UserScript==
 
 // SPDX-License-Identifier: GPL-3.0-or-later
 /* global JSZip */
 
 // ===========================================================================
-//  BunkerDL — Bunkr bulk downloader
+//  BunkrDL — Bunkr bulk downloader
 // ===========================================================================
 //
 //  WHAT THIS SCRIPT DOES
@@ -98,7 +98,7 @@
 //  1. The COMPLETE file manifest lives only on an album's *advanced view*
 //     (`?advanced=1`), as a JS array `window.albumFiles = [ {id, original, slug,
 //     name, size, timestamp, …}, ... ]`. The default album page only renders a
-//     paginated subset. So BunkerDL fetches the `?advanced=1` HTML in the
+//     paginated subset. So BunkrDL fetches the `?advanced=1` HTML in the
 //     background (this IS the "Advanced View" step — done without navigating you
 //     away) and parses the array. Sorting by size is then done internally
 //     (largest-first), so the site's "Size" button isn't needed. See
@@ -125,9 +125,9 @@
 //  HTML on the various bunkr TLDs, and media on cdn.cr; balbums.st for its
 //  cards. If Bunkr moves media to a new CDN domain, downloads will fail and the
 //  progress log prints the blocked host so it can be added here (and reported).
-//  See scripts/BunkerDL/README.md → "Security & permissions".
+//  See scripts/BunkrDL/README.md → "Security & permissions".
 //
-//  CONFIGURATION — open your userscript manager's menu for BunkerDL to set the
+//  CONFIGURATION — open your userscript manager's menu for BunkrDL to set the
 //  max ZIP size, request delay/jitter, retries, parallel downloads, oversize-file
 //  behaviour, ZIP vs individual mode, compression, pre-flight confirmation, size
 //  verification, resume, and GM_download saving; plus "Clear resume data".
@@ -145,8 +145,8 @@
   // -------------------------------------------------------------------------
   // Userscript managers can occasionally run a script twice (e.g. bfcache,
   // SPA-ish navigations). A window flag keeps us idempotent.
-  if (window.__bunkerDL_loaded) return;
-  window.__bunkerDL_loaded = true;
+  if (window.__bunkrDL_loaded) return;
+  window.__bunkrDL_loaded = true;
 
   // -------------------------------------------------------------------------
   //  Section 1 — constants & settings
@@ -725,7 +725,7 @@
    */
   async function runJob(album, chosen) {
     if (jobRunning) {
-      notify('BunkerDL', 'A download is already running — let it finish or cancel it first.');
+      notify('BunkrDL', 'A download is already running — let it finish or cancel it first.');
       return;
     }
 
@@ -736,7 +736,7 @@
       .sort((a, b) => b.size - a.size);
 
     if (!allFiles.length) {
-      notify('BunkerDL', `No ${chosen === 'all' ? '' : chosen + ' '}files found in this album.`);
+      notify('BunkrDL', `No ${chosen === 'all' ? '' : chosen + ' '}files found in this album.`);
       return;
     }
 
@@ -748,7 +748,7 @@
 
     if (!files.length) {
       notify(
-        'BunkerDL',
+        'BunkrDL',
         `All ${allFiles.length} file(s) already downloaded for this album. ` +
           `Use the menu's "Clear resume data" to start over.`,
       );
@@ -765,7 +765,7 @@
           `${settings.maxZipMB} MiB named "${sanitizeFilename(album.title)}_N.zip"`
         : `as ${files.length} individual file(s)`;
       const ok = window.confirm(
-        `BunkerDL — ${album.title || 'Bunkr album'}\n\n` +
+        `BunkrDL — ${album.title || 'Bunkr album'}\n\n` +
           `Download ${files.length} file(s) (~${formatBytes(totalBytes)}) ${plan}.` +
           (skipped ? `\n(${skipped} already-downloaded file(s) will be skipped.)` : '') +
           `\n${settings.concurrency > 1 ? settings.concurrency + ' parallel downloads' : 'One download at a time'}` +
@@ -996,7 +996,7 @@
         ? `Cancelled — ${done}/${files.length} processed${failures ? `, ${failures} failed` : ''}.`
         : `Done — ${done}/${files.length} files${failures ? `, ${failures} failed (re-run to retry)` : ''}.`;
       ui.finish(summary);
-      notify('BunkerDL', summary);
+      notify('BunkrDL', summary);
     } finally {
       jobRunning = false;
     }
@@ -1084,7 +1084,7 @@
     document.getElementById('bdl-panel')?.remove();
 
     const panel = h('div', { id: 'bdl-panel', class: 'bdl-panel' });
-    const title = h('div', { class: 'bdl-title' }, 'BunkerDL');
+    const title = h('div', { class: 'bdl-title' }, 'BunkrDL');
     const overall = h('div', { class: 'bdl-line' }, 'Preparing…');
     const obar = h('div', { class: 'bdl-bar' }, h('i'));
     const current = h('div', { class: 'bdl-line bdl-muted' }, '');
@@ -1110,7 +1110,7 @@
     closeBtn.addEventListener('click', () => panel.remove());
 
     return {
-      setTitle: (t) => (title.textContent = `BunkerDL — ${t}`),
+      setTitle: (t) => (title.textContent = `BunkrDL — ${t}`),
       setOverall(done, total, bytesDone, bytesTotal) {
         overall.textContent = `Overall: ${done}/${total} files · ${formatBytes(bytesDone)}${
           bytesTotal ? ' / ~' + formatBytes(bytesTotal) : ''
@@ -1260,16 +1260,16 @@
     const onPick = async (key) => {
       // Fetch the album's advanced view (the complete manifest) in the
       // background, preferring a live window.albumFiles if we're already on it.
-      notify('BunkerDL', 'Loading the album’s full file list…');
+      notify('BunkrDL', 'Loading the album’s full file list…');
       try {
         const album = await fetchAlbum(location.href, true);
         if (!album.items.length) {
-          notify('BunkerDL', 'Could not read this album’s file list. Try reloading the page.');
+          notify('BunkrDL', 'Could not read this album’s file list. Try reloading the page.');
           return;
         }
         await runJob(album, key);
       } catch (err) {
-        notify('BunkerDL', `Could not load album: ${err.message}`);
+        notify('BunkrDL', `Could not load album: ${err.message}`);
       }
     };
 
@@ -1334,16 +1334,16 @@
         e.preventDefault();
         e.stopPropagation();
         openMenu(btn, async (key) => {
-          notify('BunkerDL', 'Fetching album file list…');
+          notify('BunkrDL', 'Fetching album file list…');
           try {
             const album = await fetchAlbum(url.href, false);
             if (!album.items.length) {
-              notify('BunkerDL', 'No files found in that album (it may be private or moved).');
+              notify('BunkrDL', 'No files found in that album (it may be private or moved).');
               return;
             }
             await runJob(album, key);
           } catch (err) {
-            notify('BunkerDL', `Could not load album: ${err.message}`);
+            notify('BunkrDL', `Could not load album: ${err.message}`);
           }
         });
       };
@@ -1435,7 +1435,7 @@
           const { id, name } = await resolveItemId(href);
           await downloadSingleFile(id, name || decodeFileName(displayName));
         } catch (err) {
-          notify('BunkerDL', `Download failed: ${err.message}`);
+          notify('BunkrDL', `Download failed: ${err.message}`);
         } finally {
           btn.disabled = false;
           btn.textContent = original;
@@ -1452,14 +1452,14 @@
     if (!fileId) return; // page not ready / not a recognisable file page
 
     const run = async (btn) => {
-      if (jobRunning) return notify('BunkerDL', 'A download is already running.');
+      if (jobRunning) return notify('BunkrDL', 'A download is already running.');
       const orig = btn.textContent;
       btn.textContent = 'Downloading…';
       btn.style.pointerEvents = 'none';
       try {
         await downloadSingleFile(fileId);
       } catch (err) {
-        notify('BunkerDL', `Download failed: ${err.message}`);
+        notify('BunkrDL', `Download failed: ${err.message}`);
       } finally {
         btn.textContent = orig;
         btn.style.pointerEvents = '';
@@ -1478,7 +1478,7 @@
       btn.removeAttribute('href'); // if it was an <a> to the second page
       btn.classList.remove('opacity-50', 'cursor-not-allowed');
       btn.style.cursor = 'pointer';
-      btn.title = 'Download directly (BunkerDL — skips the second page)';
+      btn.title = 'Download directly (BunkrDL — skips the second page)';
       btn.textContent = 'Download';
       btn.addEventListener('click', (e) => {
         e.preventDefault();
@@ -1493,7 +1493,7 @@
     const trigger = h(
       'button',
       { id: 'bdl-file-trigger', class: 'bdl-floating' },
-      '⬇ BunkerDL — Download',
+      '⬇ BunkrDL — Download',
     );
     trigger.addEventListener('click', (e) => {
       e.preventDefault();
@@ -1510,7 +1510,7 @@
    */
   async function downloadSingleFile(fileId, preferredName) {
     if (jobRunning) {
-      notify('BunkerDL', 'A download is already running — let it finish first.');
+      notify('BunkrDL', 'A download is already running — let it finish first.');
       return;
     }
     jobRunning = true;
@@ -1539,7 +1539,7 @@
       await saveBlob(blob, sanitizeFilename(name || `bunkr-${fileId}`));
       ui.setOverall(1, 1, blob.size, blob.size);
       ui.finish(`Saved ${name || 'file'} (${formatBytes(blob.size)}).`);
-      notify('BunkerDL', `Saved ${name || 'file'}.`);
+      notify('BunkrDL', `Saved ${name || 'file'}.`);
     } finally {
       jobRunning = false;
     }
@@ -1556,15 +1556,15 @@
         if (v == null) return;
         const n = Number(v);
         if (!Number.isFinite(n) || n < 0)
-          return notify('BunkerDL', 'Please enter a non-negative number.');
+          return notify('BunkrDL', 'Please enter a non-negative number.');
         saveSetting(key, n);
-        notify('BunkerDL', `${label} set to ${n}${unit || ''}. Reopen the menu to see it.`);
+        notify('BunkrDL', `${label} set to ${n}${unit || ''}. Reopen the menu to see it.`);
       });
     };
     const toggle = (label, key, onText, offText) => {
       GM_registerMenuCommand(`${label} (current: ${settings[key] ? 'on' : 'off'})`, () => {
         saveSetting(key, !settings[key]);
-        notify('BunkerDL', `${label}: ${settings[key] ? onText || 'on' : offText || 'off'}.`);
+        notify('BunkrDL', `${label}: ${settings[key] ? onText || 'on' : offText || 'off'}.`);
       });
     };
     num('Max ZIP size', 'maxZipMB', ' MiB');
@@ -1580,13 +1580,13 @@
     GM_registerMenuCommand(`ZIP bundling (current: ${settings.zip ? 'on' : 'off'})`, () => {
       saveSetting('zip', !settings.zip);
       notify(
-        'BunkerDL',
+        'BunkrDL',
         `ZIP bundling ${settings.zip ? 'enabled' : 'disabled (files saved individually)'}.`,
       );
     });
     GM_registerMenuCommand(`Compression (current: ${settings.compression})`, () => {
       saveSetting('compression', settings.compression === 'STORE' ? 'DEFLATE' : 'STORE');
-      notify('BunkerDL', `Compression set to ${settings.compression}.`);
+      notify('BunkrDL', `Compression set to ${settings.compression}.`);
     });
     toggle('Pre-flight confirmation', 'confirm');
     toggle('Verify file sizes', 'verifySize');
@@ -1599,11 +1599,11 @@
     );
     GM_registerMenuCommand('Clear resume data (all albums)', () => {
       const n = clearAllResume();
-      notify('BunkerDL', `Cleared resume data for ${n} album(s).`);
+      notify('BunkrDL', `Cleared resume data for ${n} album(s).`);
     });
-    GM_registerMenuCommand('Reset BunkerDL settings to defaults', () => {
+    GM_registerMenuCommand('Reset BunkrDL settings to defaults', () => {
       for (const k of Object.keys(DEFAULTS)) saveSetting(k, DEFAULTS[k]);
-      notify('BunkerDL', 'Settings reset to defaults.');
+      notify('BunkrDL', 'Settings reset to defaults.');
     });
   }
 
