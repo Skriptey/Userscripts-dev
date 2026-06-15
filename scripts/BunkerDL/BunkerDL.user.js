@@ -1,7 +1,7 @@
 // ==UserScript==
 // @name         BunkerDL — Bunkr bulk downloader
 // @namespace    https://github.com/Skriptey/Userscripts
-// @version      1.3.0
+// @version      1.4.0
 // @description  Adds rate-limited bulk-download controls (by media type, bundled into size-capped ZIPs) to Bunkr albums and balbums.st listing pages.
 // @author       Skriptey
 // @license      GPL-3.0-or-later
@@ -1169,9 +1169,10 @@
     .bdl-floating { position:fixed; bottom:16px; right:16px; z-index:2147483646;
       background:#6750a4; color:#fff; border:0; border-radius:10px; padding:10px 14px;
       font:14px system-ui,sans-serif; cursor:pointer; box-shadow:0 4px 14px rgba(0,0,0,.3); }
-    .bdl-card-btn { display:inline-flex; align-items:center; gap:6px; margin:6px 4px 2px;
-      background:#6750a4; color:#fff; border:0; border-radius:8px; padding:6px 10px;
-      font:13px system-ui,sans-serif; cursor:pointer; }
+    .bdl-card-btn { display:inline-flex; align-items:center; gap:5px;
+      background:#6750a4; color:#fff; border:0; border-radius:6px; padding:3px 8px;
+      font:600 11px system-ui,sans-serif; line-height:1.3; cursor:pointer; white-space:nowrap; }
+    .bdl-open-wrap { display:inline-flex; align-items:center; gap:8px; }
     .bdl-card-btn:hover, .bdl-floating:hover, .bdl-item-btn:hover { filter:brightness(1.08); }
     .bdl-item-btn { position:relative; z-index:20; display:block; width:calc(100% - 8px);
       margin:6px auto 2px; background:#6750a4; color:#fff; border:0; border-radius:7px;
@@ -1319,9 +1320,17 @@
       if (link.dataset.bdlDone) continue;
       link.dataset.bdlDone = '1';
 
-      const btn = h('button', { class: 'bdl-card-btn' }, '⬇ Download ▾');
+      // A balbums card IS the whole <a>, so a <button> inserted after it became
+      // its own grid tile. Instead use a <span> (valid inside an <a>) placed in
+      // the card footer next to the "→ Open" label, and stop the click from
+      // triggering the card's own navigation.
+      const btn = h(
+        'span',
+        { class: 'bdl-card-btn', role: 'button', tabindex: '0' },
+        '⬇ Download ▾',
+      );
       btn.dataset.bunkr = url.href;
-      btn.addEventListener('click', (e) => {
+      const onPick = (e) => {
         e.preventDefault();
         e.stopPropagation();
         openMenu(btn, async (key) => {
@@ -1337,10 +1346,25 @@
             notify('BunkerDL', `Could not load album: ${err.message}`);
           }
         });
+      };
+      btn.addEventListener('click', onPick);
+      btn.addEventListener('keydown', (e) => {
+        if (e.key === 'Enter' || e.key === ' ') onPick(e);
       });
 
-      // Place the button right after the album link (i.e. under its thumbnail).
-      link.insertAdjacentElement('afterend', btn);
+      // Group the button beside the "Open" label (footer, right side). If the
+      // card layout changes, fall back to appending inside the card (never a
+      // separate grid tile).
+      const openEl = [...link.querySelectorAll('span')].find((s) =>
+        /(^|\s)Open$/.test((s.textContent || '').trim()),
+      );
+      if (openEl) {
+        const wrap = h('span', { class: 'bdl-open-wrap' });
+        openEl.replaceWith(wrap);
+        wrap.append(btn, openEl);
+      } else {
+        link.appendChild(btn);
+      }
     }
   }
 
@@ -1427,23 +1451,54 @@
     const fileId = idEl && idEl.getAttribute('data-file-id');
     if (!fileId) return; // page not ready / not a recognisable file page
 
-    const trigger = h(
-      'button',
-      { id: 'bdl-file-trigger', class: 'bdl-floating' },
-      '⬇ BunkerDL — Download',
-    );
-    trigger.addEventListener('click', async (e) => {
-      e.preventDefault();
-      e.stopPropagation();
+    const run = async (btn) => {
       if (jobRunning) return notify('BunkerDL', 'A download is already running.');
-      trigger.disabled = true;
+      const orig = btn.textContent;
+      btn.textContent = 'Downloading…';
+      btn.style.pointerEvents = 'none';
       try {
         await downloadSingleFile(fileId);
       } catch (err) {
         notify('BunkerDL', `Download failed: ${err.message}`);
       } finally {
-        trigger.disabled = false;
+        btn.textContent = orig;
+        btn.style.pointerEvents = '';
       }
+    };
+
+    // Preferred: hijack Bunkr's own Download button so it downloads directly,
+    // skipping the intermediate get.bunkrr.su page (and its countdown). Clone it
+    // to drop Bunkr's listeners, re-enable it, and wire our direct download.
+    const native = document.querySelector('button.ic-download-01, a.ic-download-01');
+    if (native) {
+      const btn = native.cloneNode(true);
+      btn.id = 'bdl-file-trigger';
+      btn.removeAttribute('disabled');
+      btn.removeAttribute('aria-disabled');
+      btn.removeAttribute('href'); // if it was an <a> to the second page
+      btn.classList.remove('opacity-50', 'cursor-not-allowed');
+      btn.style.cursor = 'pointer';
+      btn.title = 'Download directly (BunkerDL — skips the second page)';
+      btn.textContent = 'Download';
+      btn.addEventListener('click', (e) => {
+        e.preventDefault();
+        e.stopPropagation();
+        run(btn);
+      });
+      native.replaceWith(btn);
+      return;
+    }
+
+    // Fallback: a floating button if Bunkr's own button isn't on the page.
+    const trigger = h(
+      'button',
+      { id: 'bdl-file-trigger', class: 'bdl-floating' },
+      '⬇ BunkerDL — Download',
+    );
+    trigger.addEventListener('click', (e) => {
+      e.preventDefault();
+      e.stopPropagation();
+      run(trigger);
     });
     document.body.appendChild(trigger);
   }
