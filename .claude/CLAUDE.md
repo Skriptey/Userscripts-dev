@@ -141,3 +141,13 @@ touches; multiple userscripts → multiple labels. Create any missing label firs
 (`gh label create …`). A PR that changes no userscript uses another appropriate
 label (e.g. `documentation`, `tooling`) or none. Set labels at creation:
 `gh pr create … --label "<slug>"` (repeat `--label` per userscript).
+
+## ⭐ Standing task — write Issue/PR bodies with real line breaks
+
+Always pass multi-line GitHub Issue/PR bodies via **`--body-file <file>`** (write
+the body with a heredoc), or otherwise ensure the string contains real newlines.
+**Never** build a body with shell ANSI-C quoting (`$'…\n…'`): an embedded
+apostrophe closes the `$'…'` early, so the remainder becomes an ordinary
+single-quoted string and every `\n` after it renders **literally** in the issue
+(this is what broke issue #9). `--body-file` avoids the quoting trap entirely;
+after creating, spot-check that the rendered body has no literal `\n`.

@@ -40,6 +40,9 @@ function findScripts() {
   for (const slug of readdirSync(SCRIPTS_DIR).sort()) {
     const dir = join(SCRIPTS_DIR, slug);
     if (!statSync(dir).isDirectory()) continue;
+    // Example/template scripts stay in the repo (CONTRIBUTING points new authors
+    // at them) but are NOT listed on the Pages install index.
+    if (/^example/i.test(slug)) continue;
     const preferred = join(dir, `${slug}.user.js`);
     const file = existsSync(preferred)
       ? preferred
@@ -69,6 +72,9 @@ function card(s) {
     .map((m) => `<code>${escapeHtml(m)}</code>`)
     .join(' ');
   const installUrl = `${PAGES_BASE}/${s.slug}/${s.file}`;
+  const readmeUrl = existsSync(join(s.dir, 'README.md'))
+    ? `${REPO_URL}/blob/main/scripts/${s.slug}/README.md`
+    : '';
   const sourceUrl = `${REPO_URL}/tree/main/scripts/${s.slug}`;
   return `      <article class="card">
         <header>
@@ -82,6 +88,7 @@ function card(s) {
         </dl>
         <div class="actions">
           <a class="install" href="${installUrl}">Install</a>
+          ${readmeUrl ? `<a class="readme" href="${readmeUrl}">Readme</a>` : ''}
           <a class="source" href="${sourceUrl}">Source</a>
         </div>
       </article>`;
@@ -119,7 +126,7 @@ function page(scripts) {
     .targets code { font-size:.78rem; background:rgba(127,127,127,.14); padding:.05rem .35rem; border-radius:5px; }
     .actions { margin-top:auto; display:flex; gap:.6rem; }
     a.install { background:var(--accent); color:#fff; text-decoration:none; padding:.45rem .9rem; border-radius:9px; font-weight:600; }
-    a.source { color:var(--accent); text-decoration:none; padding:.45rem .6rem; align-self:center; }
+    a.readme, a.source { color:var(--accent); text-decoration:none; padding:.45rem .6rem; align-self:center; }
     a:hover { filter:brightness(1.08); }
     footer { margin-top:3rem; color:var(--muted); font-size:.85rem; }
     .empty { color:var(--muted); }
