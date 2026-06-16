@@ -46,7 +46,10 @@ don't subdomain-match — though TM/VM/GM all do, so this was hardening, not the
 fix), gives non-blob API calls a **45 s timeout**, and **surfaces failures**
 (panel `❌` + `[BunkrDL] … failed` console log) instead of leaving `downloadSingleFile`'s
 panel frozen at "0/1 · 0 B" with no `catch` (the real reason in-browser downloads
-looked like a hang).
+looked like a hang). **v1.5.3** adds a visible ZIP-build progress indicator
+(`setZipping`: determinate % plus a compositor "sheen" so a live zip is distinct
+from a frozen one) and surfaces ZIP build failures on the panel (`zipFailed`), not
+just the scrolling log.
 
 ## Why v1.4.0 is stuck at "0/1 · 0 B" (root causes)
 
