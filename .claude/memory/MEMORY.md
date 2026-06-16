@@ -12,5 +12,5 @@ secrets** (tokens, keys, passwords) as a matter of hygiene.
 - [Private scripts](private-scripts.md) — `.privatescript` marker excludes a script from the index AND the public mirror
 - [Project setup & stack](project-setup.md) — structure, plain-JS decision, GPL-3.0, Pages distribution, security stack, pinned action versions
 - [Claude in-repo convention](claude-in-repo-convention.md) — Claude context + memory live in `.claude/`, committed; public-repo caveat
-- [Bunkr download mechanism](bunkr-download-mechanism.md) — how BunkrDL resolves Bunkr files (advanced-view manifest + apidl \_001_v2 + XOR + get.bunkrr.su referer); verified live; read before fixing BunkrDL
+- [Bunkr download mechanism](bunkr-download-mechanism.md) — how BunkrDL resolves Bunkr files NOW (advanced-view manifest by slug → per-file id+host from `/f/<slug>` → `dl.bunkr.<tld>/api/_001_v2` UNENCRYPTED → `glb-apisign.cdn.cr` sign → signed `*.cdn.cr` GET); old apidl+XOR+get.bunkrr.su path is DEAD; verified live; read before fixing BunkrDL
 - [ITAM Enhancer mechanism](itam-enhancer-mechanism.md) — how ITAMenhancer reads Apple Music (MusicKit dev token + optional Media-User-Token + amp-api); verified live; read before fixing ITAMenhancer

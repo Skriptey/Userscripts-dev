@@ -1,7 +1,7 @@
 // ==UserScript==
 // @name         BunkrDL — Bunkr bulk downloader
 // @namespace    https://github.com/Skriptey/Userscripts
-// @version      1.4.0
+// @version      1.5.1
 // @description  Adds rate-limited bulk-download controls (by media type, bundled into size-capped ZIPs) to Bunkr albums and balbums.st listing pages.
 // @author       Skriptey
 // @license      GPL-3.0-or-later
@@ -23,7 +23,6 @@
 // @match        https://bunkr.black/*
 // @match        https://bunkr.red/*
 // @match        https://bunkr.su/*
-// @match        https://bunkrr.su/*
 // @include      /^https?:\/\/(?:[^\/.]+\.)*bunkrr?\.[a-z]{2,}\/(?:a|f|v|i|d)\/[^\/?#]+/
 // @run-at       document-idle
 // @grant        unsafeWindow
@@ -40,8 +39,6 @@
 // @connect      bunkr.cr
 // @connect      bunkr.ru
 // @connect      bunkr.su
-// @connect      bunkrr.su
-// @connect      bunkrr.ru
 // @connect      bunkr.ac
 // @connect      bunkr.ci
 // @connect      bunkr.fi
@@ -88,39 +85,60 @@
 //  • On a single Bunkr file page (/f/ /v/ /i/ /d/) it adds a download button that
 //    fetches just that one file directly (no ZIP).
 //
-//  HOW DOWNLOADING WORKS (verified live 2026-06-14; Bunkr changes this often)
+//  HOW DOWNLOADING WORKS (re-verified live 2026-06-16 against bunkr.cr — an
+//  839 MiB file downloaded end-to-end, HTTP 200; Bunkr changes this often)
 //  -------------------------------------------------------------------
-//  1. The COMPLETE file manifest lives only on an album's *advanced view*
-//     (`?advanced=1`), as a JS array `window.albumFiles = [ {id, original, slug,
-//     name, size, timestamp, …}, ... ]`. The default album page only renders a
-//     paginated subset. So BunkrDL fetches the `?advanced=1` HTML in the
-//     background (this IS the "Advanced View" step — done without navigating you
-//     away) and parses the array. Sorting by size is then done internally
-//     (largest-first), so the site's "Size" button isn't needed. See
-//     fetchAlbum() + parseAlbumFiles().
-//  2. The real CDN URL for a file is NOT in the page. We resolve it per-file by
-//     POSTing the file's `id` (as a STRING — a numeric id returns HTTP 400) to
-//     Bunkr's download API (https://apidl.bunkr.ru/api/_001_v2) with
-//     Referer/Origin of get.bunkrr.su. The API returns an *encrypted* URL:
-//     base64 → XOR with the time-based key "SECRET_KEY_<apiTimestamp/3600>" →
-//     UTF-8 (the timestamp is the API response's, not the manifest's). The
-//     resolved media lives on a rotating host under cdn.cr (e.g. c5bu-b.cdn.cr).
-//     See resolveFileUrl() + xorDecrypt(). (Scheme mirrors gallery-dl's Bunkr
-//     extractor, the most reliably-maintained reference.)
-//  3. We download each file with GM_xmlhttpRequest (cross-origin, with progress),
-//     carrying the Referer the CDN requires, rate-limited with backoff on HTTP
-//     429/503, optionally in parallel (concurrency setting). Each download is
-//     size-verified against the manifest (truncated files retry), then bundled
-//     into ZIPs capped at a configurable size (default 1 GiB), named
-//     "<AlbumName>_1.zip", "<AlbumName>_2.zip", … Completed files are remembered
-//     so an interrupted album resumes, and filenames are decoded (Bunkr uses "+"
-//     and %20 for spaces).
+//  This is a FOUR-step resolver. The old single-call apidl.bunkr.ru + XOR path
+//  (and its get.bunkrr.su Referer) is DEAD — see resolveFileUrl() for details.
 //
-//  @connect set — the resolution API is on bunkr.ru (apidl.bunkr.ru), album
-//  HTML on the various bunkr TLDs, and media on cdn.cr; balbums.st for its
-//  cards. If Bunkr moves media to a new CDN domain, downloads will fail and the
-//  progress log prints the blocked host so it can be added here (and reported).
-//  See scripts/BunkrDL/README.md → "Security & permissions".
+//  1. ENUMERATE the album. The COMPLETE file manifest lives only on an album's
+//     *advanced view* (`?advanced=1`), as a JS array
+//     `window.albumFiles = [ {slug, original, name, size, extension, thumbnail,
+//     timestamp}, ... ]`. *** The numeric "id" field is GONE from albumFiles
+//     now *** — only `slug` is stable, so the numeric file id is read per file
+//     in step 2. The default album page only renders a paginated subset, so
+//     BunkrDL fetches the `?advanced=1` HTML in the background (this IS the
+//     "Advanced View" step — done without navigating you away) and parses the
+//     array. Sorting by size is then done internally (largest-first), so the
+//     site's "Size" button isn't needed. See fetchAlbum() + parseAlbumFiles().
+//  2. READ each file's numeric id + resolver host. Fetch the file page
+//     `https://<albumHost>/f/<slug>` and read its primary download button:
+//        href="https://dl.bunkr.<tld>/file/<NUMERIC_ID>"  (and data-file-id=…)
+//     Take BOTH the resolver host (e.g. dl.bunkr.cr) AND the numeric id from
+//     that href. Do NOT assume dl.<currentDomain> — dl.bunkr.fi, say, does not
+//     resolve. data-file-id is the id fallback. See resolveItemId(). The
+//     `<albumHost>` is the ALBUM's own Bunkr origin (threaded through as
+//     `album.base`), NOT the current page — so the cross-origin balbums.st card
+//     flow fetches `/f/<slug>` on the right Bunkr host, not on balbums.st.
+//  3. RESOLVE the media path. POST {"id":"<NUMERIC_ID as string>"} (numeric
+//     returns HTTP 400) with Content-Type: application/json to the resolver host
+//     `https://<resolverHost>/api/_001_v2`. The response is now UNENCRYPTED —
+//     no XOR, no SECRET_KEY, no base64:
+//        { mediafiles:"https://<sub>.cdn.cr", original:"<name>",
+//          path:"/storage/media/<uuid>.<ext>" }
+//     rawUrl = mediafiles + path. See resolveFileUrl().
+//  4. SIGN the path. GET
+//     `https://glb-apisign.cdn.cr/sign?path=<encodeURIComponent(rawUrl pathname)>`
+//     (no cookies). Response: { token, ex }. The final URL is rawUrl plus the
+//     query params n=<original filename>, token=<token>, ex=<ex>. The signature
+//     authorises the GET — *** no Referer is needed *** and the UNSIGNED url
+//     returns 403. Media lives on a rotating *.cdn.cr subdomain. See signUrl().
+//
+//  Then we download each signed URL with GM_xmlhttpRequest (cross-origin, with
+//  progress), rate-limited with backoff on HTTP 429/503, optionally in parallel
+//  (concurrency setting). Each download is size-verified against the manifest
+//  (truncated files retry), then bundled into ZIPs capped at a configurable size
+//  (default 1 GiB), named "<AlbumName>_1.zip", "<AlbumName>_2.zip", … Completed
+//  files are remembered so an interrupted album resumes, and filenames are
+//  decoded (Bunkr uses "+" and %20 for spaces).
+//
+//  @connect set — the resolver host is dl.bunkr.<tld> (a subdomain of the
+//  already-listed bunkr.<tld>), the signer glb-apisign.cdn.cr and the rotating
+//  media host *.cdn.cr are subdomains of the already-listed cdn.cr, album HTML
+//  is on the various bunkr TLDs, and balbums.st serves its cards. If Bunkr moves
+//  media to a brand-new CDN domain, downloads will fail and the progress log
+//  prints the blocked host so it can be added here (and reported). See
+//  scripts/BunkrDL/README.md → "Security & permissions".
 //
 //  TARGETING — Bunkr spans ~20 rotating TLDs, which a @match pattern can't
 //  wildcard, so the @include regex is the real Bunkr matcher (every TLD +
@@ -173,8 +191,15 @@
     verifySize: true, // re-download files whose byte size is short of the manifest size
     resume: true, // remember completed files so an interrupted album can resume
     useGmDownload: false, // save via GM_download (manager handles saving) instead of an <a> click
-    apiEndpoint: 'https://apidl.bunkr.ru/api/_001_v2', // Bunkr download-resolution API
   };
+
+  // The resolver API path (appended to each file's own dl.bunkr.<tld> host — the
+  // host is read per file from the file page's download button, NOT hardcoded,
+  // because the right resolver host varies by TLD; see resolveItemId). And the
+  // signing endpoint, which mints the short-lived token that authorises the CDN
+  // GET. Both are fixed paths; only the resolver *host* rotates.
+  const RESOLVER_API_PATH = '/api/_001_v2';
+  const SIGN_ENDPOINT = 'https://glb-apisign.cdn.cr/sign';
 
   // Live settings object, merged from storage on top of the defaults.
   const settings = loadSettings();
@@ -355,29 +380,13 @@
       .replace(/\\t/g, '\t');
   }
 
-  /** base64 string → Uint8Array (tolerates URL-safe base64). */
-  function base64ToBytes(b64) {
-    let s = String(b64).replace(/-/g, '+').replace(/_/g, '/').trim();
-    while (s.length % 4) s += '=';
-    const bin = atob(s);
-    const out = new Uint8Array(bin.length);
-    for (let i = 0; i < bin.length; i++) out[i] = bin.charCodeAt(i);
-    return out;
-  }
-
-  /** XOR-decrypt Bunkr's encrypted URL bytes with a string key, returning UTF-8.
-   *  Mirrors gallery-dl's decrypt_xor: cyclic byte XOR against the key. */
-  function xorDecrypt(bytes, keyStr) {
-    const key = new TextEncoder().encode(keyStr);
-    const out = new Uint8Array(bytes.length);
-    for (let i = 0; i < bytes.length; i++) out[i] = bytes[i] ^ key[i % key.length];
-    return new TextDecoder().decode(out);
-  }
-
   // -------------------------------------------------------------------------
   //  Section 3 — album manifest parsing
   // -------------------------------------------------------------------------
-  //  A "manifest item" is { id, name (filename), slug, size, timestamp }.
+  //  A "manifest item" is { name (filename), slug, size, timestamp }. NOTE: the
+  //  numeric file id is NO LONGER in window.albumFiles — it's read per file from
+  //  the file page in resolveItemId(). The album loop keys resume/progress on the
+  //  stable `slug` instead.
 
   /**
    * Pull the file objects out of a `window.albumFiles = [ ... ]` blob of HTML/JS
@@ -400,14 +409,15 @@
     if (lastBracket !== -1) arrText = arrText.slice(0, lastBracket + 1);
 
     // Normalise one already-decoded record into our manifest shape (or null).
+    // The stable identity is now `slug` (the numeric id is gone from albumFiles),
+    // so a record without a slug is unusable for resolution and is dropped.
     const toItem = (o) => {
-      const id = o.id;
+      const slug = String(o.slug || '');
       const name = decodeFileName(o.name); // "+"/"%20" → spaces, etc.
-      if (id == null || !name) return null;
+      if (!slug || !name) return null;
       return {
-        id: /^-?\d+$/.test(String(id)) ? Number(id) : id,
+        slug,
         name,
-        slug: o.slug || '',
         size: Number(o.size) || 0,
         timestamp: Number(o.timestamp) || 0,
       };
@@ -425,7 +435,6 @@
         const items = parsed
           .map((o) =>
             toItem({
-              id: o.id,
               name: o.original ?? o.name,
               slug: o.slug,
               size: o.size,
@@ -444,7 +453,6 @@
     const items = [];
     for (const block of arrText.match(/\{[^{}]*\}/g) || []) {
       const item = toItem({
-        id: readField(block, 'id'),
         name: decodeJsString(readRaw(block, 'original')) || decodeJsString(readRaw(block, 'name')),
         slug: decodeJsString(readRaw(block, 'slug')),
         size: readField(block, 'size'),
@@ -513,22 +521,28 @@
    */
   async function fetchAlbum(albumUrl, preferLive) {
     const key = albumKeyFrom(albumUrl);
+    // The album's ABSOLUTE base URL (origin + /a/<id>), carried alongside the
+    // manifest so the bulk loop can resolve each file's `/f/<slug>` page against
+    // the album's OWN Bunkr origin — not `location.href`. This matters on a
+    // balbums.st listing page (the cross-origin card flow): there `location.href`
+    // is balbums.st, which has no `/f/<slug>` page, so resolving against it would
+    // fetch the wrong origin and every file would fail. See resolveItemId().
+    const base = absoluteAlbumUrl(albumUrl);
     if (preferLive) {
       try {
         const live = unsafeWindow.albumFiles;
         if (Array.isArray(live) && live.length) {
           const items = live
             .map((f) => ({
-              id: f.id,
               name: decodeFileName(decodeJsString(f.original || f.name || '')),
-              slug: f.slug || '',
+              slug: String(f.slug || ''),
               size: Number(f.size) || 0,
               timestamp: 0,
             }))
-            .filter((f) => f.id != null && f.name);
+            .filter((f) => f.slug && f.name);
           if (items.length) {
             const metaEl = document.querySelector('meta[property="og:title"]');
-            return { title: (metaEl?.content || '').trim() || document.title, items, key };
+            return { title: (metaEl?.content || '').trim() || document.title, items, key, base };
           }
         }
       } catch {
@@ -540,7 +554,24 @@
     const res = await gmRequest({ method: 'GET', url: advancedUrl(albumUrl) });
     if (res.status < 200 || res.status >= 300) throw new Error(`album HTTP ${res.status}`);
     const html = res.responseText;
-    return { title: parseAlbumTitle(html) || document.title, items: parseAlbumFiles(html), key };
+    return {
+      title: parseAlbumTitle(html) || document.title,
+      items: parseAlbumFiles(html),
+      key,
+      base,
+    };
+  }
+
+  /** Resolve an album URL to its ABSOLUTE form against the current page, so the
+   *  album's real Bunkr origin survives into runJob (where it's needed to fetch
+   *  each file's `/f/<slug>` page on the right host). Returns '' if unparseable,
+   *  in which case the bulk loop falls back to location.href (correct on Bunkr). */
+  function absoluteAlbumUrl(url) {
+    try {
+      return new URL(url, location.href).href;
+    } catch {
+      return '';
+    }
   }
 
   // -------------------------------------------------------------------------
@@ -583,23 +614,44 @@
     });
   }
 
+  // Resolver hosts must be a `dl.bunkr.<tld>` subdomain. The host comes from a
+  // download-button href parsed out of page HTML, so we allowlist it before
+  // POSTing — defence in depth so a tampered page can't redirect the resolve
+  // POST (which echoes the file id) to an arbitrary origin.
+  const RESOLVER_HOST_RE = /^dl\.bunkrr?\.[a-z]{2,}$/i;
+
+  /** True if `host` is an acceptable dl.bunkr.<tld> resolver host. */
+  function isResolverHost(host) {
+    return RESOLVER_HOST_RE.test(String(host || ''));
+  }
+
   /**
-   * Resolve a file's real CDN URL from its id. POSTs {id} to the Bunkr download
-   * API and decrypts the response if needed. Returns `{ url, referer }` — the
-   * referer must be sent with the media download (see resolveFileUrl body).
-   * NOTE: the id MUST be sent as a string — a numeric id returns HTTP 400
-   * ("Invalid JSON payload"). Verified live 2026-06-14.
+   * Resolve a file to a SIGNED, ready-to-download CDN URL. This is the current
+   * (2026-06-16, re-verified live) two-call flow; the old apidl.bunkr.ru + XOR +
+   * get.bunkrr.su-Referer path is DEAD (apidl still answers but returns the old
+   * {encrypted,url} form — do not use it).
+   *
+   *   1. POST {"id":"<id>"} (id MUST be a string — a numeric id returns HTTP 400)
+   *      with Content-Type: application/json to https://<resolverHost>/api/_001_v2.
+   *      The response is UNENCRYPTED:
+   *        { mediafiles:"https://<sub>.cdn.cr", original:"<name>",
+   *          path:"/storage/media/<uuid>.<ext>" }
+   *      rawUrl = mediafiles + path.
+   *   2. Sign rawUrl's pathname via signUrl() → append n/token/ex query params.
+   *
+   * The signed URL self-authorises (no Referer needed); the unsigned url is 403.
+   * @param {string|number} id           the file's numeric id (from the file page)
+   * @param {string} resolverHost        the dl.bunkr.<tld> host (from the file page)
+   * @returns {Promise<{url:string, name:string}>}  signed media URL + original name
    */
-  async function resolveFileUrl(id) {
-    const referer = `https://get.bunkrr.su/file/${id}`;
+  async function resolveFileUrl(id, resolverHost) {
+    if (!isResolverHost(resolverHost)) {
+      throw new Error(`untrusted resolver host "${resolverHost}"`);
+    }
     const res = await gmRequest({
       method: 'POST',
-      url: settings.apiEndpoint,
-      headers: {
-        'Content-Type': 'application/json',
-        Referer: referer,
-        Origin: 'https://get.bunkrr.su',
-      },
+      url: `https://${resolverHost}${RESOLVER_API_PATH}`,
+      headers: { 'Content-Type': 'application/json' },
       data: JSON.stringify({ id: String(id) }),
     });
     if (res.status === 429 || res.status === 503) {
@@ -616,18 +668,65 @@
     } catch {
       throw new Error('API returned non-JSON');
     }
-    if (!data || !data.url) throw new Error('API returned no url');
+    if (!data || !data.mediafiles || !data.path) {
+      // Guard against the legacy {encrypted,url} shape (a stale apidl host) so we
+      // fail loudly rather than trying to download an encrypted blob.
+      throw new Error('API returned no mediafiles/path (host may be the legacy resolver)');
+    }
 
-    // The CDN GET is gated on this exact Referer (the get.bunkrr.su download
-    // portal). Without it the CDN replies 403 {"error":"forbidden"}. GM_xhr can
-    // set Referer (a plain fetch cannot) — this is why we download via GM_xhr.
-    const url = data.encrypted
-      ? xorDecrypt(
-          base64ToBytes(data.url),
-          'SECRET_KEY_' + Math.floor(Number(data.timestamp) / 3600),
-        )
-      : data.url;
-    return { url, referer };
+    // rawUrl = mediafiles + path; the media host must be a *.cdn.cr subdomain
+    // (the only origin @connect'd for media). Validate before signing/downloading.
+    const rawUrl = String(data.mediafiles).replace(/\/+$/, '') + data.path;
+    let parsed;
+    try {
+      parsed = new URL(rawUrl);
+    } catch {
+      throw new Error('API returned an unparseable media URL');
+    }
+    if (!/(?:^|\.)cdn\.cr$/i.test(parsed.hostname)) {
+      throw new Error(`unexpected media host "${parsed.hostname}"`);
+    }
+
+    const url = await signUrl(rawUrl, data.original);
+    return { url, name: data.original ? decodeFileName(data.original) : '' };
+  }
+
+  /**
+   * Sign a raw CDN URL so the media GET is authorised. GETs
+   * https://glb-apisign.cdn.cr/sign?path=<encodeURIComponent(pathname)> (no
+   * cookies) for a short-lived { token, ex }, then returns rawUrl with the
+   * n/token/ex query params appended. Without these the CDN returns 403.
+   * @param {string} rawUrl          mediafiles + path (a *.cdn.cr URL)
+   * @param {string} [originalName]  the file's display name → the `n` param
+   * @returns {Promise<string>}      the signed, downloadable URL
+   */
+  async function signUrl(rawUrl, originalName) {
+    const u = new URL(rawUrl);
+    const res = await gmRequest({
+      method: 'GET',
+      url: `${SIGN_ENDPOINT}?path=${encodeURIComponent(u.pathname)}`,
+    });
+    if (res.status === 429 || res.status === 503) {
+      const e = new Error('rate-limited');
+      e.rateLimited = true;
+      e.retryAfter = retryAfterMs(res);
+      throw e;
+    }
+    if (res.status < 200 || res.status >= 300) throw new Error(`sign HTTP ${res.status}`);
+
+    let sig;
+    try {
+      sig = JSON.parse(res.responseText);
+    } catch {
+      throw new Error('sign API returned non-JSON');
+    }
+    if (!sig || !sig.token || sig.ex == null) throw new Error('sign API returned no token');
+
+    // Build via URLSearchParams so token/ex/name are correctly percent-encoded.
+    u.searchParams.set('n', originalName || u.pathname.split('/').pop() || '');
+    u.searchParams.set('token', String(sig.token));
+    u.searchParams.set('ex', String(sig.ex));
+    return u.href;
   }
 
   /** Parse a Retry-After header (seconds) into ms, if present. */
@@ -637,15 +736,15 @@
   }
 
   /**
-   * Download a resolved URL to a Blob, reporting progress. Throws with
-   * `.rateLimited` set on 429/503 so the caller can back off and retry.
+   * Download a resolved (signed) URL to a Blob, reporting progress. Throws with
+   * `.rateLimited` set on 429/503 so the caller can back off and retry. No
+   * Referer is sent — the token/ex signature in the URL authorises the GET.
    */
-  async function downloadBlob(url, onProgress, referer) {
+  async function downloadBlob(url, onProgress) {
     const res = await gmRequest({
       method: 'GET',
       url,
       responseType: 'blob',
-      headers: referer ? { Referer: referer } : {},
       onprogress: (e) => {
         if (onProgress) onProgress(e.loaded, e.lengthComputable ? e.total : 0);
       },
@@ -723,7 +822,10 @@
 
   /**
    * Run a full bulk download.
-   * @param {{title:string, items:Array, key?:string}} album  from fetchAlbum()
+   * @param {{title:string, items:Array, key?:string, base?:string}} album  from
+   *   fetchAlbum(). `base` is the album's ABSOLUTE URL — its Bunkr origin is what
+   *   each file's `/f/<slug>` page is fetched against (critical for the
+   *   cross-origin balbums flow, where location.href is balbums.st).
    * @param {string} chosen  one of CATEGORIES[].key
    */
   async function runJob(album, chosen) {
@@ -743,10 +845,19 @@
       return;
     }
 
-    // Resume: skip files already completed in a previous run of this album.
+    // Resume: skip files already completed in a previous run of this album. The
+    // dedup key is the file's stable `slug` (the numeric id is no longer in the
+    // manifest, and slugs are stable across the mirror TLDs).
     const albumKey = album.key || '';
+    // The album's absolute base URL — each file's `/f/<slug>` page is resolved
+    // against THIS (the album's Bunkr origin), not location.href. On a balbums.st
+    // listing page location.href is balbums.st, which has no /f/<slug> page, so
+    // resolving there would fetch the wrong origin and fail every file. Falls back
+    // to location.href only when base is missing (which is the correct origin on a
+    // same-origin Bunkr album page anyway). See fetchFile() / resolveItemId().
+    const albumBase = album.base || location.href;
     const resume = loadResume(albumKey);
-    const files = allFiles.filter((f) => !resume.done.has(f.id));
+    const files = allFiles.filter((f) => !resume.done.has(f.slug));
     const skipped = allFiles.length - files.length;
 
     if (!files.length) {
@@ -799,17 +910,17 @@
       let zipCount = 0;
       let zipPart = resume.part || 1;
       let usedNames = new Set();
-      let pendingIds = []; // file ids in the current, not-yet-saved ZIP
+      let pendingSlugs = []; // file slugs in the current, not-yet-saved ZIP
 
       let done = 0;
       let bytesDone = 0;
       let failures = 0;
       let packChain = Promise.resolve();
 
-      /** Record ids as complete + persist — only once their ZIP is actually saved. */
-      function commit(ids) {
-        if (!ids.length || !settings.resume) return;
-        for (const id of ids) resume.done.add(id);
+      /** Record slugs as complete + persist — only once their ZIP is actually saved. */
+      function commit(slugs) {
+        if (!slugs.length || !settings.resume) return;
+        for (const slug of slugs) resume.done.add(slug);
         resume.part = zipPart;
         saveResume(albumKey, resume);
       }
@@ -827,13 +938,13 @@
         );
         await saveBlob(blob, name);
         ui.log(`Saved ${name}`);
-        const saved = pendingIds;
+        const saved = pendingSlugs;
         zip = new JSZip();
         zipBytes = 0;
         zipCount = 0;
         zipPart++;
         usedNames = new Set();
-        pendingIds = [];
+        pendingSlugs = [];
         commit(saved); // persist AFTER the ZIP is saved and the part advanced
       }
 
@@ -857,7 +968,7 @@
 
         if (!settings.zip) {
           await saveBlob(blob, uniqueName(sanitizeFilename(file.name)));
-          commit([file.id]);
+          commit([file.slug]);
           done++;
           ui.setOverall(done, files.length, bytesDone, totalBytes);
           return;
@@ -880,7 +991,7 @@
           });
           zipBytes += size;
           zipCount++;
-          pendingIds.push(file.id);
+          pendingSlugs.push(file.slug);
           ui.log(`Oversize "${file.name}" placed in its own ZIP (${formatBytes(size)})`);
           await flushZip();
           done++;
@@ -893,28 +1004,40 @@
         });
         zipBytes += size;
         zipCount++;
-        pendingIds.push(file.id);
+        pendingSlugs.push(file.slug);
         done++;
         ui.setOverall(done, files.length, bytesDone, totalBytes);
       }
 
-      /** Download one file with retries, backoff and size verification. */
+      /** Download one file with retries, backoff and size verification. Each
+       *  attempt does the full current flow: read the file's numeric id +
+       *  resolver host from its `/f/<slug>` page (resolveItemId), resolve the
+       *  signed CDN URL (resolveFileUrl), then download it. The file-page fetch
+       *  runs here, inside the worker pool, so it's subject to the same
+       *  concurrency limit. */
       async function fetchFile(file) {
         let backoff = 0;
         let lastHost = '';
         for (let attempt = 1; attempt <= settings.maxRetries && !cancelRequested; attempt++) {
           try {
             await politePause();
-            const { url, referer } = await resolveFileUrl(file.id);
+            // Step 2: id + resolver host from the file page (keyed on the slug).
+            // Resolve `/f/<slug>` against the ALBUM's origin (albumBase), not
+            // location.href — otherwise the balbums.st card flow fetches
+            // balbums.st/f/<slug> (wrong origin) and every file fails.
+            const { id, host } = await resolveItemId(
+              `/f/${encodeURIComponent(file.slug)}`,
+              albumBase,
+            );
+            // Steps 3–4: resolve + sign → a ready-to-download CDN URL.
+            const { url } = await resolveFileUrl(id, host);
             try {
               lastHost = new URL(url).hostname;
             } catch {
               lastHost = '';
             }
-            const blob = await downloadBlob(
-              url,
-              (loaded, total) => ui.setCurrent(file.name, loaded, total || file.size),
-              referer,
+            const blob = await downloadBlob(url, (loaded, total) =>
+              ui.setCurrent(file.name, loaded, total || file.size),
             );
             // Reject truncated downloads — the manifest knows the real size.
             if (settings.verifySize && file.size && blob.size < file.size) {
@@ -1371,45 +1494,86 @@
     }
   }
 
-  /** Add a download button to a single Bunkr file page (/f/ /v/ /i/ /d/). The
-   *  file's numeric id is on a `data-file-id` attribute (verified live). */
-  // Cached slug→manifest-item map for the current album, built from the advanced
-  // view once and reused by every per-item button (the grid itself has no id).
-  let albumSlugMapPromise = null;
-  function getAlbumSlugMap() {
-    if (!albumSlugMapPromise) {
-      albumSlugMapPromise = fetchAlbum(location.href, true)
+  // Cached slug/name → display-name map for the current album, built from the
+  // advanced view once and reused by every per-item button (purely cosmetic — it
+  // supplies a nicer filename; the numeric id and resolver host always come from
+  // the file page, since the manifest no longer carries an id).
+  let albumNameMapPromise = null;
+  function getAlbumNameMap() {
+    if (!albumNameMapPromise) {
+      albumNameMapPromise = fetchAlbum(location.href, true)
         .then((album) => {
           const map = new Map();
           for (const it of album.items) {
-            if (it.slug) map.set(it.slug, it);
-            if (it.name) map.set(it.name, it);
+            if (it.slug) map.set(it.slug, it.name);
           }
           return map;
         })
         .catch((err) => {
-          albumSlugMapPromise = null; // let the next click retry the fetch
+          albumNameMapPromise = null; // let the next click retry the fetch
           throw err;
         });
     }
-    return albumSlugMapPromise;
+    return albumNameMapPromise;
   }
 
-  /** Map a grid item's /f/<slug> href to its { id, name }. Tries the cached
-   *  manifest first; falls back to scraping the file page's data-file-id. */
-  async function resolveItemId(href) {
-    const slug = decodeURIComponent((href.match(/\/[fvid]\/([^/?#]+)/) || [])[1] || '');
-    try {
-      const map = await getAlbumSlugMap();
-      const it = map.get(slug) || map.get(decodeFileName(slug));
-      if (it) return { id: it.id, name: it.name };
-    } catch {
-      /* manifest unavailable — fall back to the file page below */
+  /**
+   * Extract the file's numeric id + resolver host from a file page's HTML. The
+   * primary download button is `href="https://dl.bunkr.<tld>/file/<NUMERIC_ID>"`
+   * — we take BOTH the host and the id from it (verified live 2026-06-16). The
+   * resolver host must NOT be assumed to be dl.<current-domain> (e.g. dl.bunkr.fi
+   * does not resolve). `data-file-id` is the id fallback when the button href
+   * is missing; in that case the resolver host is unknown and we throw.
+   * @param {string} html  file-page HTML
+   * @returns {{id:string, host:string}}
+   */
+  function parseFilePage(html) {
+    const btn = /href=["']https:\/\/(dl\.bunkrr?\.[a-z]{2,})\/file\/(\d+)["']/i.exec(html || '');
+    if (btn) return { id: btn[2], host: btn[1].toLowerCase() };
+    // Fallback: id from data-file-id, but the resolver host is only knowable from
+    // the button href — without it we can't pick the right dl.bunkr.<tld>.
+    const idm = /data-file-id=["'](\d+)["']/.exec(html || '');
+    if (idm) {
+      const e = new Error(
+        'found a file id but no dl.bunkr download button (resolver host unknown)',
+      );
+      e.fileId = idm[1];
+      throw e;
     }
-    const res = await gmRequest({ method: 'GET', url: new URL(href, location.href).href });
-    const m = /data-file-id=["'](\d+)["']/.exec(res.responseText || '');
-    if (m) return { id: m[1], name: decodeFileName(slug) };
-    throw new Error('could not find the file id');
+    throw new Error('could not find the file id or resolver host on the file page');
+  }
+
+  /**
+   * Resolve a grid item's `/f/<slug>` href to `{ id, host, name }`: fetch the
+   * file page, read the numeric id + resolver host from its download button
+   * (parseFilePage), and look up a nicer display name from the cached album
+   * manifest (falling back to the slug).
+   * @param {string} href   a `/f/<slug>` (or /v//i//d/) URL or path
+   * @param {string} [base] absolute base URL to resolve a relative `href`
+   *   against. The bulk loop passes the ALBUM's own Bunkr origin so a balbums.st
+   *   listing page (where `location.href` is balbums.st, which has no `/f/<slug>`
+   *   page) still fetches the file page on the correct Bunkr host. The
+   *   same-origin per-item button omits it, so it defaults to `location.href`
+   *   (already the right origin there). An absolute `href` ignores `base`.
+   */
+  async function resolveItemId(href, base) {
+    const slug = decodeURIComponent((href.match(/\/[fvid]\/([^/?#]+)/) || [])[1] || '');
+    const fileUrl = new URL(href, base || location.href);
+    // Defence in depth: a `/f/<slug>` page is always on a Bunkr host; never fetch
+    // it from an unexpected origin (the @connect allowlist also gates this).
+    if (!/(?:^|\.)bunkrr?\.[a-z]{2,}$/i.test(fileUrl.hostname)) {
+      throw new Error(`refusing to fetch a file page from untrusted host "${fileUrl.hostname}"`);
+    }
+    const res = await gmRequest({ method: 'GET', url: fileUrl.href });
+    const { id, host } = parseFilePage(res.responseText);
+    let name = decodeFileName(slug);
+    try {
+      const map = await getAlbumNameMap();
+      name = map.get(slug) || name;
+    } catch {
+      /* manifest unavailable — keep the slug-derived name */
+    }
+    return { id, host, name };
   }
 
   /** Add a per-item "Download" button to each file card on a Bunkr album grid.
@@ -1435,8 +1599,10 @@
         btn.disabled = true;
         btn.textContent = '⬇ …';
         try {
-          const { id, name } = await resolveItemId(href);
-          await downloadSingleFile(id, name || decodeFileName(displayName));
+          // Read the file's numeric id + resolver host from its /f/<slug> page,
+          // then resolve + download just that one file.
+          const { id, host, name } = await resolveItemId(href);
+          await downloadSingleFile(id, host, name || decodeFileName(displayName));
         } catch (err) {
           notify('BunkrDL', `Download failed: ${err.message}`);
         } finally {
@@ -1448,11 +1614,26 @@
     }
   }
 
+  /** Read the file's numeric id + resolver host from a live file page's DOM. The
+   *  download button is `<a href="https://dl.bunkr.<tld>/file/<id>">`; we take
+   *  both from it (data-file-id alone can't tell us which dl.bunkr.<tld> to use).
+   *  Returns `{ id, host }` or null if the button isn't on the page yet. */
+  function readFilePageIdHost() {
+    for (const a of document.querySelectorAll('a[href*="/file/"]')) {
+      const m = /^https:\/\/(dl\.bunkrr?\.[a-z]{2,})\/file\/(\d+)/i.exec(
+        a.getAttribute('href') || '',
+      );
+      if (m) return { id: m[2], host: m[1].toLowerCase() };
+    }
+    return null;
+  }
+
   function setupBunkrFile() {
     if (document.getElementById('bdl-file-trigger')) return;
-    const idEl = document.querySelector('[data-file-id]');
-    const fileId = idEl && idEl.getAttribute('data-file-id');
-    if (!fileId) return; // page not ready / not a recognisable file page
+    // Need BOTH the numeric id and the resolver host (dl.bunkr.<tld>) from the
+    // page's download button — bail until it has rendered.
+    const idHost = readFilePageIdHost();
+    if (!idHost) return; // page not ready / not a recognisable file page
 
     const run = async (btn) => {
       if (jobRunning) return notify('BunkrDL', 'A download is already running.');
@@ -1460,7 +1641,9 @@
       btn.textContent = 'Downloading…';
       btn.style.pointerEvents = 'none';
       try {
-        await downloadSingleFile(fileId);
+        // Re-read at click time in case the button rendered/changed after setup.
+        const cur = readFilePageIdHost() || idHost;
+        await downloadSingleFile(cur.id, cur.host);
       } catch (err) {
         notify('BunkrDL', `Download failed: ${err.message}`);
       } finally {
@@ -1470,7 +1653,7 @@
     };
 
     // Preferred: hijack Bunkr's own Download button so it downloads directly,
-    // skipping the intermediate get.bunkrr.su page (and its countdown). Clone it
+    // skipping the intermediate download portal (and its countdown). Clone it
     // to drop Bunkr's listeners, re-enable it, and wire our direct download.
     const native = document.querySelector('button.ic-download-01, a.ic-download-01');
     if (native) {
@@ -1507,11 +1690,12 @@
   }
 
   /**
-   * Resolve + download one Bunkr file by id and save it directly (no ZIP).
-   * @param {string|number} fileId  the file's id (data-file-id / manifest id)
-   * @param {string} [preferredName]  filename to use (else the URL basename)
+   * Resolve + download one Bunkr file and save it directly (no ZIP).
+   * @param {string|number} fileId       the file's numeric id (from the file page)
+   * @param {string} resolverHost        the dl.bunkr.<tld> host (from the file page)
+   * @param {string} [preferredName]     filename to use (else the API's `original`)
    */
-  async function downloadSingleFile(fileId, preferredName) {
+  async function downloadSingleFile(fileId, resolverHost, preferredName) {
     if (jobRunning) {
       notify('BunkrDL', 'A download is already running — let it finish first.');
       return;
@@ -1523,8 +1707,10 @@
         if (activeRequest && activeRequest.abort) activeRequest.abort();
       });
       ui.setOverall(0, 1, 0, 0);
-      const { url, referer } = await resolveFileUrl(fileId);
-      let name = preferredName || '';
+      // resolveFileUrl returns the API's `original` filename too — prefer the
+      // caller's name, then that, then the URL basename.
+      const { url, name: resolvedName } = await resolveFileUrl(fileId, resolverHost);
+      let name = preferredName || resolvedName || '';
       if (!name) {
         // Derive a readable filename from the resolved URL (decoding +/%20/%xx).
         try {
@@ -1534,10 +1720,8 @@
         }
       }
       ui.setTitle(name || `file ${fileId}`);
-      const blob = await downloadBlob(
-        url,
-        (loaded, total) => ui.setCurrent(name || 'file', loaded, total),
-        referer,
+      const blob = await downloadBlob(url, (loaded, total) =>
+        ui.setCurrent(name || 'file', loaded, total),
       );
       await saveBlob(blob, sanitizeFilename(name || `bunkr-${fileId}`));
       ui.setOverall(1, 1, blob.size, blob.size);
