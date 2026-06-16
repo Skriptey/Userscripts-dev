@@ -24,13 +24,25 @@ cross-service lookup**, and **cover-art download**.
 - **Format badges** — shows the album's `audioTraits` as badges (Lossless,
   Hi-Res Lossless, Dolby Atmos, Spatial Audio, …) inline near the title (toggle
   in settings) and in the details panel.
+- **Per-track formats** — a track can carry formats the album-level set doesn't
+  (e.g. one Dolby Atmos / Spatial track on an otherwise stereo album). The panel's
+  track table adds a **Formats** column that shows badges only for the tracks that
+  **differ** from the album-level set (blank when identical); the column appears
+  only when at least one track differs. Toggle with **Per-track formats column**.
 - **Details panel** — a floating **“ITAM ▾”** button (bottom-right) opens a panel
   with: formats, **barcode (UPC)**, record label, copyright, release date,
   Mastered-for-iTunes, and a **track table with ISRCs** (plus the cover-art and
   Harmony actions).
 - **One-click copy** — copy the barcode, any single ISRC (click it), **all
   ISRCs**, or the whole record **as JSON**.
-- **MagicISRC** — one click to open the album's ISRCs in kepstin's MagicISRC.
+- **MagicISRC** — one click opens the album in kepstin's MagicISRC, pre-filled
+  for editing. MagicISRC keys a submission to a **MusicBrainz release**, so on
+  click the script first resolves the release's MusicBrainz ID (MBID) from the
+  album's **barcode (UPC)** (`musicbrainz.org/ws/2/release?query=barcode:…`),
+  then opens `?mbid=<id>&isrc1=…&isrc2=…` with the ISRCs in track order. If the
+  album has no barcode, or MusicBrainz has no release for it yet, it tells you to
+  use the **Harmony** button to match/add the release first (rather than opening
+  MagicISRC blank). The lookup runs **only when you click** the button.
 - **Harmony lookup** — opens a [Harmony](https://harmony.pulsewidth.org.uk/)
   release lookup for the album with the main providers pre-selected and the
   album's UPC pre-filled (album pages).
@@ -51,16 +63,17 @@ cross-service lookup**, and **cover-art download**.
 
 Open your userscript manager's menu (its toolbar icon, on an Apple Music page):
 
-| Setting                        | Default            | Notes                                                                           |
-| ------------------------------ | ------------------ | ------------------------------------------------------------------------------- |
-| Show audio formats             | `on`               | Master toggle for the format badges (inline + in the panel).                    |
-| Show barcodes (UPC) & ISRCs    | `on`               | Master toggle for the barcode + per-track ISRC section (and the header button). |
-| Inline format badges           | `on`               | Sub-option of _Show audio formats_: also inject badges near the album title.    |
-| Integrate Harmony lookup       | `on`               | The **Harmony ↗** header/panel button (album cross-service lookup).             |
-| Download cover art button      | `on`               | The **Download cover art** header/panel control (static + animated dropdown).   |
-| Animated cover-art resolution  | `L`                | Cycle **L** (1080) → **XL** (2160) → **Max** (highest). XL/Max are very large.  |
-| Locale override                | storefront default | Apple Music locale (e.g. `en-US`, `ja-JP`) for the API.                         |
-| Clear cached Apple Music token | —                  | Forget the cached catalog credential (re-captured on next use).                 |
+| Setting                        | Default            | Notes                                                                                                                |
+| ------------------------------ | ------------------ | -------------------------------------------------------------------------------------------------------------------- |
+| Show audio formats             | `on`               | Master toggle for the format badges (inline + in the panel).                                                         |
+| Show barcodes (UPC) & ISRCs    | `on`               | Master toggle for the barcode + per-track ISRC section (and the header button).                                      |
+| Per-track formats column       | `on`               | Sub-option of _Show barcodes & ISRCs_: per-track **Formats** column for tracks that differ from the album-level set. |
+| Inline format badges           | `on`               | Sub-option of _Show audio formats_: also inject badges near the album title.                                         |
+| Integrate Harmony lookup       | `on`               | The **Harmony ↗** header/panel button (album cross-service lookup).                                                  |
+| Download cover art button      | `on`               | The **Download cover art** header/panel control (static + animated dropdown).                                        |
+| Animated cover-art resolution  | `L`                | Prompts for **L** (1080), **XL** (2160), or **Max** (highest). XL/Max are very large.                                |
+| Locale override                | storefront default | Apple Music locale (e.g. `en-US`, `ja-JP`) for the API.                                                              |
+| Clear cached Apple Music token | —                  | Forget the cached catalog credential (re-captured on next use).                                                      |
 
 Each feature set can be turned on/off independently from the userscript manager's
 menu; the panel and badges render only the enabled sets.
@@ -82,16 +95,27 @@ Apple's catalog API with **two** tokens, and ITAM Enhancer reuses the player's
   credential; it rides alongside it.
 
 One request returns everything:
-`GET https://amp-api.music.apple.com/v1/catalog/<cc>/<type>s/<id>?include=tracks&extend=editorialVideo`
-→ `attributes.audioTraits` (formats), `attributes.upc` (barcode),
+`GET https://amp-api.music.apple.com/v1/catalog/<cc>/<type>s/<id>?include=tracks&extend=editorialVideo,audioTraits`
+→ `attributes.audioTraits` (album-level formats), `attributes.upc` (barcode),
 `relationships.tracks.data[].attributes.isrc`, `attributes.artwork` (the cover-art
 URL template, expanded to its native max resolution), `attributes.editorialVideo`
-(animated/motion artwork — HLS streams), plus label/copyright/dates. The call uses
-`GM_xmlhttpRequest` (cross-origin + lets us set `Origin`); static art is fetched
-the same way from `*.mzstatic.com`. **Animated artwork** is unencrypted fMP4 over
-HLS on `mvod.itunes.apple.com`: a variant is chosen by the L/XL/Max setting, then
-the init + media segments are concatenated into a playable `.mp4` (no decrypt or
-transcode). The Harmony button just opens a URL (no extra network access).
+(animated/motion artwork — HLS streams), plus label/copyright/dates. Adding
+`audioTraits` to `extend` makes each **track** return its own `attributes.audioTraits`
+too, so the panel can flag tracks whose formats differ from the album-level set.
+The call uses `GM_xmlhttpRequest` (cross-origin + lets us set `Origin`); static art
+is fetched the same way from `*.mzstatic.com`. **Animated artwork** is unencrypted
+fMP4 over HLS on `mvod.itunes.apple.com`: a variant is chosen by the L/XL/Max
+setting, then the init + media segments are concatenated into a playable `.mp4`
+(no decrypt or transcode). The Harmony button just opens a URL (no extra network).
+
+**MagicISRC** needs a MusicBrainz release MBID (a bare ISRC list opens it blank).
+On click only, the script resolves the MBID from the album's barcode via the
+MusicBrainz web service
+(`GET https://musicbrainz.org/ws/2/release?query=barcode:<upc>&fmt=json`, sending
+the descriptive `User-Agent` MusicBrainz requires and respecting its ~1 req/sec
+rate limit), prefers an `Official` release, then opens
+`https://magicisrc.kepstin.ca/?mbid=<id>&isrc1=…&isrc2=…`. No barcode / no MB match
+→ a toast pointing at the Harmony button; nothing is opened blank.
 
 If it breaks: Apple may rotate the token location or API shape — check
 `getDevToken`/`scrapeBundleToken` and `fetchEntity`/`parseEntity`. Apple Music's
@@ -117,8 +141,9 @@ reused):
   (toasts), `unsafeWindow` (read the page's MusicKit tokens).
 - **Cross-origin hosts (`@connect`):** `amp-api.music.apple.com` (catalog API),
   `mzstatic.com` (static cover art), `itunes.apple.com` (animated-artwork HLS on
-  `mvod.itunes.apple.com`). The app bundle is fetched same-origin; the Harmony
-  button opens a URL (no fetch).
+  `mvod.itunes.apple.com`), and `musicbrainz.org` (the barcode→MBID lookup for
+  MagicISRC, made **only when you click** Submit to MagicISRC). The app bundle is
+  fetched same-origin; the Harmony button opens a URL (no fetch).
 - **`@require`:** [JSZip 3.10.1](https://cdnjs.cloudflare.com/ajax/libs/jszip/3.10.1/jszip.min.js)
   from cdnjs (pinned, immutable versioned URL) — only used to bundle the "All"
   cover-art ZIP. No remote code is fetched at runtime.
@@ -126,7 +151,9 @@ reused):
   Apple's own API; all UI is built with `textContent` (no `innerHTML`). The
   catalog credential is cached locally (GM storage); the user token is read per
   session and never stored. Cover art (static and animated) is downloaded straight
-  to the user's machine; nothing is sent to any third party.
+  to the user's machine. The only third-party request is the **MusicBrainz barcode
+  lookup**, which runs **only on an explicit MagicISRC click** and sends just the
+  public barcode (no tokens). Nothing else is sent to any third party.
 
 ## License
 

@@ -1,8 +1,8 @@
 // ==UserScript==
 // @name          ITAM Enhancer
 // @namespace     https://github.com/Skriptey/Userscripts
-// @version       1.2.0
-// @description   iTunes/Apple Music Enhancer — shows audio formats, barcodes (UPC) and per-track ISRCs with one-click copy and a MagicISRC link, adds inline album-header buttons, a Harmony cross-service lookup, and cover-art download (static + animated/motion artwork), on music.apple.com pages.
+// @version       1.3.0
+// @description   iTunes/Apple Music Enhancer — shows audio formats (album + per-track), barcodes (UPC) and per-track ISRCs with one-click copy and a MagicISRC link (resolved via a MusicBrainz barcode lookup), adds inline album-header buttons, a Harmony cross-service lookup, and cover-art download (static + animated/motion artwork), on music.apple.com pages.
 // @author        Skriptey
 // @license       GPL-3.0-or-later
 // @match         https://music.apple.com/*
@@ -16,10 +16,12 @@
 // @grant         GM_getValue
 // @grant         GM_setValue
 // @grant         GM_notification
+// @grant         GM_info
 // @require       https://cdnjs.cloudflare.com/ajax/libs/jszip/3.10.1/jszip.min.js
 // @connect       amp-api.music.apple.com
 // @connect       mzstatic.com
 // @connect       itunes.apple.com
+// @connect       musicbrainz.org
 // @icon          https://music.apple.com/assets/favicon/favicon-180-f10a76334177ea08c0b3b35b0269fe16.png
 // @homepageURL   https://github.com/Skriptey/Userscripts/tree/main/scripts/ITAMenhancer
 // @supportURL    https://github.com/Skriptey/Userscripts/issues
@@ -67,10 +69,14 @@
 //     with `Authorization: Bearer <dev>` (+ `Media-User-Token` if present) and
 //     `Origin: https://music.apple.com`, via GM_xmlhttpRequest (cross-origin and
 //     lets us set Origin). The single response carries `attributes.audioTraits`
-//     (formats), `attributes.upc` (barcode), `relationships.tracks.data[]
-//     .attributes.isrc`, `attributes.artwork` (cover-art URL template),
-//     `attributes.editorialVideo` (motion-artwork HLS streams; albums need
-//     `extend=editorialVideo`), plus label/copyright/dates/Mastered-for-iTunes.
+//     (album-level formats), `attributes.upc` (barcode), `relationships.tracks
+//     .data[].attributes.isrc`, `attributes.artwork` (cover-art URL template),
+//     `attributes.editorialVideo` (motion-artwork HLS streams), plus
+//     label/copyright/dates/Mastered-for-iTunes. For albums we request
+//     `extend=editorialVideo,audioTraits` so each track ALSO returns its own
+//     `attributes.audioTraits` — a track can carry formats the album-level set
+//     doesn't (e.g. an Atmos/Spatial track on an otherwise stereo album). The
+//     panel surfaces these per-track differences in a "Formats" column.
 //  3. UI — every feature is independently toggleable from the userscript manager's
 //     menu (GM_registerMenuCommand, persisted via GM_get/setValue):
 //       • Inline album-header buttons, anchored after the format badges/title:
@@ -82,9 +88,19 @@
 //         L/XL/Max resolution setting, then concatenate init + media segments to
 //         a playable .mp4 (no decrypt/transcode). "All" → a ZIP at L, or separate
 //         files at XL/Max (the 2160 videos are too large to ZIP in-page).
-//       • A details panel (formats, barcode, metadata, a track table with ISRCs,
-//         one-click copy, MagicISRC + Harmony links, "copy as JSON").
+//       • A details panel (formats, barcode, metadata, a track table with ISRCs
+//         and — for albums where a track's formats differ from the album-level
+//         set — a per-track "Formats" column, one-click copy, MagicISRC +
+//         Harmony links, "copy as JSON").
 //       • Optional inline format badges near the title.
+//
+//  "Submit to MagicISRC" needs the MusicBrainz release MBID, not just ISRCs (a
+//  bare ISRC list opens MagicISRC blank). On explicit click ONLY, we look the
+//  MBID up by the album's barcode via the MusicBrainz web service
+//  (`GET musicbrainz.org/ws/2/release?query=barcode:<upc>&fmt=json`, with the
+//  required descriptive User-Agent), then open
+//  `magicisrc.kepstin.ca/?mbid=<mbid>&isrc1=…&isrc2=…` in track order. No UPC or
+//  no MB match → a toast pointing at the Harmony button (nothing opened blank).
 //     A floating "ITAM ▾" launcher is always present as a fallback (Apple's DOM
 //     classes are hashed/volatile, so the panel is the reliable surface). Apple
 //     Music is a single-page app, so a route observer re-runs the header logic on
@@ -152,6 +168,7 @@
   const DEFAULTS = {
     showFormats: true, // FEATURE: audio-format badges (inline + in the panel)
     showBarcodeIsrc: true, // FEATURE: barcode (UPC) + per-track ISRCs (in the panel)
+    perTrackFormats: true, // sub-option of showBarcodeIsrc: per-track "Formats" column for tracks whose formats differ from the album-level set
     autoBadges: true, // sub-option of showFormats: also inject badges inline near the title
     harmonyLookup: true, // FEATURE: "Harmony ↗" header/panel button (album cross-service lookup)
     coverArt: true, // FEATURE: "Download cover art" header/panel button (static + animated)
@@ -251,6 +268,17 @@
     }));
   }
 
+  /** True when two audioTraits arrays describe DIFFERENT format sets (order- and
+   *  duplicate-insensitive). Used to flag tracks whose formats differ from the
+   *  album-level set. */
+  function traitsDiffer(a, b) {
+    const sa = new Set(a || []);
+    const sb = new Set(b || []);
+    if (sa.size !== sb.size) return true;
+    for (const t of sa) if (!sb.has(t)) return true;
+    return false;
+  }
+
   /** Build a Harmony release-lookup URL for an Apple Music album page, with our
    *  default providers pre-selected and the UPC pre-filled when known. (Each
    *  present query param selects that provider in Harmony.) */
@@ -268,6 +296,85 @@
   function openHarmony(model) {
     const appleUrl = location.origin + location.pathname;
     window.open(buildHarmonyUrl(appleUrl, model && model.upc), '_blank', 'noopener');
+  }
+
+  // --- MagicISRC via a MusicBrainz barcode lookup ---------------------------
+  // MagicISRC keys a submission to a MusicBrainz release MBID (a bare ISRC list
+  // opens it blank), so we resolve the MBID from the album's barcode (UPC). This
+  // runs ONLY on explicit user click — never automatically.
+
+  const MAGICISRC_BASE = 'https://magicisrc.kepstin.ca/';
+  const MUSICBRAINZ_BASE = 'https://musicbrainz.org/ws/2';
+  // MusicBrainz REQUIRES a descriptive User-Agent and rate-limits ~1 req/sec.
+  // GM_info gives the live @version so the UA stays in step with the script.
+  const MB_USER_AGENT = `ITAMEnhancer/${(typeof GM_info !== 'undefined' && GM_info?.script?.version) || '1.3.0'} (https://github.com/Skriptey/Userscripts)`;
+
+  /** Look up a MusicBrainz release MBID by barcode (UPC). Resolves to the MBID
+   *  string (preferring an Official release), or null when there are no matches.
+   *  GM_xmlhttpRequest sets the descriptive User-Agent cross-origin where the
+   *  manager allows it (Tampermonkey); others fall back to their default UA,
+   *  which MusicBrainz still accepts. Degrades gracefully on any failure. */
+  function lookupMusicBrainzMbid(upc) {
+    const url = `${MUSICBRAINZ_BASE}/release?query=barcode:${encodeURIComponent(upc)}&fmt=json`;
+    return new Promise((resolve, reject) => {
+      GM_xmlhttpRequest({
+        method: 'GET',
+        url,
+        headers: { 'User-Agent': MB_USER_AGENT, Accept: 'application/json' },
+        onload: (res) => {
+          if (res.status < 200 || res.status >= 300)
+            return reject(new Error(`MusicBrainz HTTP ${res.status}`));
+          let data;
+          try {
+            data = JSON.parse(res.responseText);
+          } catch {
+            return reject(new Error('MusicBrainz returned non-JSON'));
+          }
+          const releases = Array.isArray(data.releases) ? data.releases : [];
+          if (!releases.length) return resolve(null); // no MB match for this barcode
+          const official = releases.find((r) => r.status === 'Official');
+          resolve((official || releases[0]).id || null);
+        },
+        onerror: () => reject(new Error('network error')),
+        ontimeout: () => reject(new Error('timeout')),
+      });
+    });
+  }
+
+  /** Build the MagicISRC URL for a release MBID + the album's ISRCs (in track
+   *  order): `?mbid=<uuid>&isrc1=<isrc>&isrc2=<isrc>…`. */
+  function buildMagicIsrcUrl(mbid, isrcs) {
+    const p = new URLSearchParams();
+    p.set('mbid', mbid);
+    isrcs.forEach((c, i) => p.set(`isrc${i + 1}`, c));
+    return `${MAGICISRC_BASE}?${p.toString()}`;
+  }
+
+  /** "Submit to MagicISRC" click handler. Resolves the album's MusicBrainz MBID
+   *  from its barcode, then opens MagicISRC pre-filled with that MBID + the
+   *  album's ISRCs in track order. With no UPC / no MB match, it toasts a clear
+   *  pointer to the Harmony button instead of opening MagicISRC blank. Runs only
+   *  on explicit user click. */
+  async function submitToMagicIsrc(model) {
+    const isrcs = model.tracks.map((t) => t.isrc).filter(Boolean);
+    if (!isrcs.length) return; // button only shows when there are ISRCs anyway
+    if (!model.upc) {
+      return toast('No barcode on this release — use the Harmony button to match/add it');
+    }
+    toast('Looking up MusicBrainz…');
+    let mbid;
+    try {
+      mbid = await lookupMusicBrainzMbid(model.upc);
+    } catch (err) {
+      return toast(`MusicBrainz lookup failed: ${err.message}`);
+    }
+    if (!mbid) {
+      return toast(
+        'No MusicBrainz release found for this barcode — use the Harmony button to match/add it',
+      );
+    }
+    // Apple intercepts in-page link clicks; open the new tab explicitly.
+    window.open(buildMagicIsrcUrl(mbid, isrcs), '_blank', 'noopener');
   }
 
   /** Expand an Apple artwork URL template ("…/{w}x{h}bb.jpg") to its highest
@@ -610,7 +717,10 @@
     const params = new URLSearchParams();
     if (page.type === 'album') {
       params.set('include', 'tracks');
-      params.set('extend', 'editorialVideo'); // motion artwork URLs (HLS)
+      // editorialVideo → motion-artwork URLs (HLS); audioTraits → each track's
+      // own format set (so we can flag tracks that differ from the album-level
+      // set). Comma-joined as amp-api expects.
+      params.set('extend', 'editorialVideo,audioTraits');
     }
     if (settings.locale) params.set('l', settings.locale);
     const qs = params.toString() ? `?${params}` : '';
@@ -641,6 +751,7 @@
       copyright: a.copyright,
       upc: a.upc,
       masteredForItunes: a.isMasteredForItunes,
+      audioTraits: a.audioTraits || [], // raw album-level traits (for per-track diff)
       formats: formatBadges(a.audioTraits),
       artwork: a.artwork || null, // { url: "…/{w}x{h}…", width, height, … }
       editorialVideo: a.editorialVideo || null, // motion artwork (HLS) — albums only
@@ -659,9 +770,14 @@
           composer: t.attributes.composerName,
           isrc: t.attributes.isrc || '',
           releaseDate: t.attributes.releaseDate || '',
+          // Per-track formats (present only with extend=audioTraits). A track
+          // CAN differ from the album-level set; the panel flags such tracks.
+          audioTraits: t.attributes.audioTraits || [],
+          formats: formatBadges(t.attributes.audioTraits),
         }));
     } else {
-      // song / music-video: a single "track" carrying its own ISRC.
+      // song / music-video: the single "track" IS the entity, so it carries the
+      // entity's own ISRC and formats.
       model.tracks = [
         {
           disc: 1,
@@ -670,6 +786,8 @@
           artist: a.artistName || '',
           isrc: a.isrc || '',
           releaseDate: a.releaseDate || '',
+          audioTraits: a.audioTraits || [],
+          formats: formatBadges(a.audioTraits),
         },
       ];
     }
@@ -705,6 +823,9 @@
     .itam-badge { font:600 11px/1.3 system-ui,sans-serif; padding:3px 8px; border-radius:6px;
       background:rgba(127,127,127,.2); color:inherit; }
     .itam-badge.premium { background:#fa2d48; color:#fff; }
+    /* Compact badges for the per-track "Formats" table column. */
+    .itam-badges-sm { display:flex; flex-wrap:wrap; gap:4px; }
+    .itam-badges-sm .itam-badge { font-size:10px; padding:2px 6px; border-radius:5px; }
     .itam-inline-actions { display:flex; flex-wrap:wrap; gap:8px; margin:10px 0; align-items:center; }
     .itam-chip { display:inline-flex; align-items:center; gap:5px; cursor:pointer;
       background:rgba(127,127,127,.16); color:inherit; border:1px solid rgba(127,127,127,.28);
@@ -761,6 +882,15 @@
 
   function renderBadges(formats) {
     const wrap = el('div', { class: 'itam-badges' });
+    for (const f of formats) {
+      wrap.append(el('span', { class: `itam-badge${f.premium ? ' premium' : ''}`, text: f.label }));
+    }
+    return wrap;
+  }
+
+  /** Compact format badges for the per-track "Formats" table column. */
+  function renderBadgesSm(formats) {
+    const wrap = el('div', { class: 'itam-badges-sm' });
     for (const f of formats) {
       wrap.append(el('span', { class: `itam-badge${f.premium ? ' premium' : ''}`, text: f.label }));
     }
@@ -935,9 +1065,6 @@
     const actions = el('div', { class: 'itam-actions' });
     if (settings.showBarcodeIsrc) {
       const isrcs = model.tracks.map((t) => t.isrc).filter(Boolean);
-      const magicUrl =
-        'https://magicisrc.kepstin.ca/?' +
-        isrcs.map((c, i) => `isrc${i + 1}=${encodeURIComponent(c)}`).join('&');
       if (model.upc) {
         actions.append(
           el('button', {
@@ -955,18 +1082,19 @@
             onclick: () => copy(isrcs.join('\n'), `${isrcs.length} ISRCs copied`),
           }),
         );
+        // MagicISRC needs the MusicBrainz MBID, resolved on click from the UPC
+        // (see submitToMagicIsrc), so the final URL isn't known up front — the
+        // href is a placeholder and the click handler always opens the tab itself.
         const magic = el('a', {
           class: 'itam-btn accent',
           text: 'Submit to MagicISRC ↗',
-          href: magicUrl,
-          target: '_blank',
-          rel: 'noopener',
+          href: '#',
+          title: 'Resolve the MusicBrainz release by barcode, then open MagicISRC',
         });
-        // Apple Music intercepts in-page link clicks; open the new tab explicitly.
         magic.addEventListener('click', (e) => {
           e.preventDefault();
           e.stopPropagation();
-          window.open(magicUrl, '_blank', 'noopener');
+          submitToMagicIsrc(model);
         });
         actions.append(magic);
       }
@@ -1004,11 +1132,22 @@
     if (settings.showBarcodeIsrc && model.tracks.length) {
       const multiDisc = model.tracks.some((t) => t.disc !== 1);
       const hasComposer = model.tracks.some((t) => t.composer);
+      // Per-track "Formats" column: shown only when the toggle is on AND at least
+      // one track's format set differs from the album-level set. Each cell is
+      // blank unless that track differs, so the column stays clean.
+      const showFormatsCol =
+        settings.perTrackFormats &&
+        model.tracks.some((t) => traitsDiffer(t.audioTraits, model.audioTraits));
       const table = el('table', { class: 'itam-table' });
       const headRow = el('tr');
-      ['#', 'Title', 'Artist', ...(hasComposer ? ['Composer'] : []), 'ISRC'].forEach((h) =>
-        headRow.append(el('th', { text: h })),
-      );
+      [
+        '#',
+        'Title',
+        'Artist',
+        ...(hasComposer ? ['Composer'] : []),
+        'ISRC',
+        ...(showFormatsCol ? ['Formats'] : []),
+      ].forEach((h) => headRow.append(el('th', { text: h })));
       table.append(el('thead', {}, headRow));
       const tbody = el('tbody');
       for (const t of model.tracks) {
@@ -1025,6 +1164,12 @@
             onclick: () => t.isrc && copy(t.isrc, 'ISRC copied'),
           }),
         );
+        // Render this track's badges only when it actually differs (blank cell
+        // when identical to the album-level set, so matching rows stay quiet).
+        if (showFormatsCol) {
+          const differs = traitsDiffer(t.audioTraits, model.audioTraits);
+          tr.append(el('td', {}, differs ? renderBadgesSm(t.formats) : null));
+        }
         tbody.append(tr);
       }
       table.append(tbody);
@@ -1058,6 +1203,15 @@
         toast(`Barcodes & ISRCs ${settings.showBarcodeIsrc ? 'on' : 'off'} (reload to apply)`);
       },
     );
+    GM_registerMenuCommand(
+      `Per-track formats column: ${settings.perTrackFormats ? 'on' : 'off'}`,
+      () => {
+        saveSetting('perTrackFormats', !settings.perTrackFormats);
+        toast(
+          `Per-track formats ${settings.perTrackFormats ? 'on' : 'off'} (needs "Show barcodes & ISRCs"; reload)`,
+        );
+      },
+    );
     GM_registerMenuCommand(`Inline format badges: ${settings.autoBadges ? 'on' : 'off'}`, () => {
       saveSetting('autoBadges', !settings.autoBadges);
       toast(
@@ -1075,10 +1229,18 @@
       saveSetting('coverArt', !settings.coverArt);
       toast(`Cover-art button ${settings.coverArt ? 'on' : 'off'} (reload to apply)`);
     });
+    // Prompt (not a click-to-cycle), because Tampermonkey can't live-update a
+    // menu label, so cycling looked dead. Mirrors the "Locale override" pattern.
     GM_registerMenuCommand(`Animated cover-art resolution: ${settings.motionRes}`, () => {
-      const next = { L: 'XL', XL: 'Max', Max: 'L' }[settings.motionRes] || 'L';
-      saveSetting('motionRes', next);
-      toast(`Resolution: ${next} — L=1080, XL=2160, Max=highest (≫ size at XL/Max)`);
+      const v = window.prompt(
+        'Animated cover-art resolution — enter L (1080), XL (2160), or Max (highest):',
+        settings.motionRes,
+      );
+      if (v === null) return; // cancelled
+      const choice = { l: 'L', xl: 'XL', max: 'Max' }[v.trim().toLowerCase()];
+      if (!choice) return; // invalid input — ignore, keep current
+      saveSetting('motionRes', choice);
+      toast(`Resolution: ${choice} — L=1080, XL=2160, Max=highest (≫ size at XL/Max)`);
     });
     GM_registerMenuCommand(
       `Locale override (current: ${settings.locale || 'storefront default'})`,
