@@ -1,71 +1,74 @@
 ---
 name: bunkr-download-mechanism
-description: How BunkrDL resolves Bunkr downloads (advanced-view manifest + apidl _001_v2 + XOR + get.bunkrr.su referer) — read before fixing BunkrDL.
+description: How Bunkr downloads resolve NOW — dl.<host>/api/_001_v2 (unencrypted) + glb-apisign.cdn.cr signing. The old apidl.bunkr.ru+XOR+get.bunkrr.su path is DEAD. Read before fixing BunkrDL.
 metadata:
   type: reference
 ---
 
-How the **BunkrDL** userscript (`scripts/BunkrDL/`) gets files off Bunkr.
-**Verified live against bunkr.cr on 2026-06-14** (curl + Node); mirrors
-[gallery-dl](https://github.com/mikf/gallery-dl/blob/master/gallery_dl/extractor/bunkr.py)'s
-Bunkr extractor. Bunkr changes this often. Public/technical info only.
+How **BunkrDL** (`scripts/BunkrDL/`) gets files off Bunkr. **Mechanism
+RE-VERIFIED live against bunkr.cr on 2026-06-16** (curl + Python, real browser
+UA) — downloaded an 839 MB file end-to-end (HTTP 200). Bunkr **changed the whole
+resolution flow**; BunkrDL v1.4.0 still uses the old, now-dead path, which is why
+downloads hang at "0/1 · 0 B". Public/technical info only.
 
-1. **Manifest is on the ADVANCED VIEW, not the default page.** The default
-   `/a/<id>` page renders only a paginated subset (~101 links) and does NOT
-   populate `window.albumFiles`. The complete list is on `/a/<id>?advanced=1` as
-   `window.albumFiles = [{ id, original (filename), slug, name, type, extension,
-size, timestamp, thumbnail, cdnEndpoint }, …]`. **Keys are UNQUOTED and
-   numbers have surrounding spaces** (`id:  3751748 ,`); `timestamp` is a STRING
-   date, not unix. So BunkrDL fetches `?advanced=1` (this is the "Advanced View"
-   step, done in the background) and parses it. Album title = `og:title`.
-   Confirmed: a 1389-file album parsed to exactly 1389 items (93.7 GiB).
-2. **Resolve real URL per file.** `POST https://apidl.bunkr.ru/api/_001_v2`,
-   body `{ "id": "<id>" }` — **id MUST be a string; a numeric id → HTTP 400
-   "Invalid JSON payload"**. Headers `Referer: https://get.bunkrr.su/file/<id>`,
-   `Origin: https://get.bunkrr.su`. Response: `{ encrypted:true, timestamp, url }`
-   (manifest `id` == the file page's `data-file-id`). Legacy `/api/vs` is 404.
-3. **Decrypt.** `key = "SECRET_KEY_" + Math.floor(apiResponse.timestamp/3600)`
-   (the API's timestamp, NOT the manifest's); real URL = base64-decode(url) then
-   cyclic byte-XOR with the key, UTF-8. → e.g. `https://c5bu-b.cdn.cr/<file>`.
-4. **Download the media.** GET the decrypted URL with header
-   `Referer: https://get.bunkrr.su/file/<id>` — **without it the CDN returns
-   `403 {"error":"forbidden"}`**. Must use `GM_xmlhttpRequest` (can set Referer;
-   `fetch` cannot). Media host is currently `*.cdn.cr` (rotating subdomain). NB:
-   the CDN appears to block datacenter IPs (resolution works from anywhere, but
-   the media GET 403s from cloud IPs even with the right referer — works from a
-   residential browser, which is where the userscript runs).
+## Current flow (verified end-to-end)
 
-**@connect:** apidl on `bunkr.ru`, album HTML on the bunkr TLDs, media on
-`cdn.cr`, plus `balbums.st`. **No `@connect *`** — scoped on purpose. On a hard
-download failure BunkrDL logs the media host so a future CDN-domain change is
-diagnosable. Targeting: `@include` regex matches all Bunkr TLDs/subdomains for
-`/a/` and `/f//v//i//d/` paths; explicit per-domain `@match` lines are a fallback
-for managers that down-rank `@include`; `boot()` path-gates before injecting.
+1. **Album enumeration — `window.albumFiles` (still present).** `/a/<id>` (and
+   `?advanced=1`) sets `window.albumFiles = [{ slug, name, original, extension,
+size, thumbnail, timestamp }, …]`. ⚠️ **The numeric `id` is GONE from
+   albumFiles** (it used to be there) — the slug is the only stable key now, so
+   the numeric file id has to be read from each file page.
+2. **File id — from the file page.** `/f/<slug>` contains
+   `data-file-id="<numeric id>"` and a primary download button
+   `href="https://dl.bunkr.<tld>/file/<id>"`. Single-file pages have it directly;
+   for an album, fetch each `/f/<slug>` to get its id.
+3. **Resolve — `POST https://dl.bunkr.<tld>/api/_001_v2`** (the file's own `dl.`
+   host, **NOT** `apidl.bunkr.ru`), body `{ "id": "<numeric id>" }`,
+   `Content-Type: application/json`. Response is **UNENCRYPTED**:
+   `{ "mediafiles":"https://<sub>.cdn.cr", "original":"<filename>",
+"path":"/storage/media/<uuid>.<ext>" }`. **No XOR / no SECRET_KEY any more.**
+   (Legacy `apidl.bunkr.ru/api/_001_v2` still answers but returns the old
+   `{encrypted,url}` form — do NOT use it.)
+4. **Sign — `GET https://glb-apisign.cdn.cr/sign?path=<encodeURIComponent(
+pathname)>`** (`credentials: omit`), where `pathname` is the path part of
+   `mediafiles + path`. Response: `{ token, ex }`.
+5. **Download URL** = `mediafiles + path` + query `n=<original>&token=<token>&
+ex=<ex>`. GET it — **no special Referer needed**; the `token`/`ex` signature is
+   what authorises it (the unsigned URL is `403`). Media host is `*.cdn.cr`
+   (rotating subdomain, e.g. `c2no2-b.cdn.cr`). Use `GM_xmlhttpRequest` for the
+   binary (cross-origin; arraybuffer/blob).
 
-**Script behaviours (v1.2.0):** filenames are decoded via `decodeFileName`
-(Bunkr uses `+` and `%20`/`%xx` for spaces) before zipping/saving. Downloads use
-a worker pool (`concurrency` setting, 1–8) but ZIP packing is serialized via a
-promise chain. Each download is size-verified against the manifest (`< expected`
-→ retry). **Resume**: completed file ids + next ZIP part are persisted under
-`GM` key `resume:<\/a\/id path>`, committed only after a ZIP is actually saved;
-cleared on a clean full run; "Clear resume data" wipes all `resume:*`. Single
-file pages (`/f/` etc.) use `setupBunkrFile` → reads `[data-file-id]` →
-`downloadSingleFile` (no ZIP). Optional `useGmDownload` saves via `GM_download`
-(no per-file dialog) with an `<a download>` fallback.
+**@connect:** `dl.bunkr.<tld>` (resolver), `glb-apisign.cdn.cr` (signer),
+`cdn.cr` (media), the bunkr TLDs (album/file HTML), `balbums.st`.
 
-**Per-item buttons (v1.3.0):** the album grid (`div.theItem`, overlay
-`<a href="/f/<encoded-slug>">`, `.theName`/`.theSize`) carries NO file id, so
-`setupAlbumItemButtons` adds a `.bdl-item-btn` (z-index above the overlay
-`::after`) per card; on click `resolveItemId(href)` maps the decoded slug→id via
-a cached advanced-view manifest map (`getAlbumSlugMap`), falling back to scraping
-the file page's `data-file-id`, then `downloadSingleFile(id, name)`.
-`downloadSingleFile` sets `jobRunning` so only one download runs at a time.
+## Why v1.4.0 is stuck at "0/1 · 0 B" (root causes)
 
-**When BunkrDL breaks:** step 2/3/4 are the usual culprits (endpoint/headers/
-crypto/referer/CDN-domain change). Update `resolveFileUrl` / `apiEndpoint` /
-`xorDecrypt` / the download `Referer` / `@connect` against gallery-dl's current
-`bunkr.py`, bump `@version`. If enumeration breaks, the `window.albumFiles` shape
-changed → fix `parseAlbumFiles` (note it has a JSON-normalize tier 1 and a
-tolerant per-object regex tier 2). balbums.st cards link to external
-`bunkr.<tld>/a/<id>`; `fetchAlbum` fetches `?advanced=1` cross-origin and reuses
-the same parse. See [[project-setup]].
+- resolves via `apidl.bunkr.ru/api/_001_v2` expecting the `{encrypted,url}` +
+  XOR form — that path is the **old** one;
+- Referer host `get.bunkrr.su` is **DNS-dead** (curl → 000);
+- relies on `albumFiles[].id`, which **no longer exists**;
+- never performs the new **sign** step, so even a correct CDN URL is `403`.
+
+The MIT reference scripts (Bunkrr DL Button gf#478824 = `gimmeurl`; bunkr video
+downloader gf#461808 = click native `.text-primary`) are **also stale** — their
+`gimmeurl` endpoint 404s now. The live path is the `dl.<host>` + sign flow above.
+
+## Unchanged script behaviours (reuse on rewrite)
+
+- Filenames decoded via `decodeFileName` (`+` and `%20`/`%xx` → space) before
+  zip/save. Album title from `og:title`.
+- Downloads use a worker pool (`concurrency` 1–8); ZIP packing serialized via a
+  promise chain; each file size-verified vs the manifest (`< expected` → retry).
+- **Resume**: completed **slugs** (the manifest no longer has ids) + next ZIP
+  part under `GM` key `resume:<\/a\/id>`, committed only after a ZIP saves;
+  "Clear resume data" wipes `resume:*`.
+- Single-file pages → `setupBunkrFile` → read id+host from the page's
+  `dl.bunkr.<tld>/file/<id>` download button → `downloadSingleFile` (no ZIP).
+  Album grid per-item buttons (`div.theItem`) → `setupAlbumItemButtons` →
+  `resolveItemId` fetches `/f/<slug>` for the id+host.
+- Targeting: `@include` regex matches all Bunkr TLDs/subdomains for `/a/` and
+  `/f//v//i//d/`; explicit `@match` lines are a fallback; `boot()` path-gates.
+- `useGmDownload` saves via `GM_download` with an `<a download>` fallback.
+
+**When it breaks again:** re-verify steps 3–5 (resolver host/shape, the sign
+service URL/params, the signed-URL query keys). See [[project-setup]].

@@ -119,40 +119,53 @@ manager's storage.
 ## How it works (for maintainers)
 
 Bunkr changes its anti-scraping often, so the moving parts are isolated and
-commented in the script. The scheme below was **verified live on 2026-06-14**
-and mirrors [gallery-dl](https://github.com/mikf/gallery-dl)'s Bunkr extractor,
-the most reliably-maintained reference:
+commented in the script. The scheme below was **re-verified live on 2026-06-16**
+against `bunkr.cr` (an 839 MiB file downloaded end-to-end, HTTP 200). It is now a
+**four-step** flow — the old single-call `apidl.bunkr.ru` + XOR + `get.bunkrr.su`
+Referer path is **dead** (`apidl` still answers but returns the legacy
+`{encrypted,url}` form — don't use it):
 
-1. **File list.** The _complete_ manifest exists only on an album's **advanced
-   view** (`?advanced=1`) as a JS array
-   `window.albumFiles = [{ id, original, slug, name, size, timestamp, … }, …]`.
-   The default album page renders only a paginated subset. So BunkrDL fetches
-   the `?advanced=1` HTML in the background (`fetchAlbum` → `parseAlbumFiles`) —
-   this _is_ the "Advanced View" step, done without navigating you away — and
-   **sorts by size internally** (largest-first, which also improves ZIP packing),
-   so the site's "Size" button isn't needed either.
-2. **Resolve the real URL.** The CDN URL isn't in the page. For each file,
-   BunkrDL `POST`s the file's `id` **as a string** (a numeric id returns HTTP 400) to Bunkr's download API (`https://apidl.bunkr.ru/api/_001_v2`) with
-   `Referer`/`Origin` of `get.bunkrr.su`. The response is `encrypted`, so the URL
-   is `base64 → XOR(key) → UTF-8`, where
-   `key = "SECRET_KEY_" + floor(apiTimestamp/3600)` (the API response's
-   timestamp, not the manifest's). Resolved media currently lives on a rotating
-   host under **`cdn.cr`** (e.g. `c5bu-b.cdn.cr`). See `resolveFileUrl` +
-   `xorDecrypt`.
-3. **Download + bundle.** Each file is fetched with `GM_xmlhttpRequest`
-   (cross-origin, with progress) carrying the **`Referer: https://get.bunkrr.su/file/<id>`**
-   the CDN requires — without it the CDN replies `403 {"error":"forbidden"}`
-   (this is why downloads use `GM_xmlhttpRequest`, which can set `Referer`, not
-   `fetch`, which can't). Downloads are rate-limited with jitter and exponential
-   backoff on HTTP 429/503, then bin-packed into size-capped ZIPs via
-   [JSZip](https://stuk.github.io/jszip/).
+1. **Enumerate the album.** The _complete_ manifest exists only on an album's
+   **advanced view** (`?advanced=1`) as a JS array
+   `window.albumFiles = [{ slug, original, name, size, extension, timestamp, … }, …]`.
+   **The numeric `id` field is no longer present** — only `slug` is stable, so
+   the numeric file id is read per file in step 2. The default album page renders
+   only a paginated subset, so BunkrDL fetches the `?advanced=1` HTML in the
+   background (`fetchAlbum` → `parseAlbumFiles`) — this _is_ the "Advanced View"
+   step, done without navigating you away — and **sorts by size internally**
+   (largest-first, which also improves ZIP packing), so the site's "Size" button
+   isn't needed either.
+2. **Read each file's id + resolver host.** For each file, BunkrDL fetches the
+   file page `https://<albumHost>/f/<slug>` and reads its primary download
+   button: `href="https://dl.bunkr.<tld>/file/<NUMERIC_ID>"` (with a matching
+   `data-file-id`). It takes **both** the resolver host (e.g. `dl.bunkr.cr`)
+   **and** the numeric id from that href — the host must _not_ be assumed to be
+   `dl.<current-domain>` (e.g. `dl.bunkr.fi` doesn't resolve). See
+   `resolveItemId` / `parseFilePage`.
+3. **Resolve the media path.** BunkrDL `POST`s `{"id":"<id>"}` **as a string** (a
+   numeric id returns HTTP 400), `Content-Type: application/json`, to that file's
+   own resolver host: `https://<resolverHost>/api/_001_v2`. The response is now
+   **unencrypted** — no XOR, no `SECRET_KEY`, no base64:
+   `{ mediafiles:"https://<sub>.cdn.cr", original:"<name>", path:"/storage/media/<uuid>.<ext>" }`.
+   `rawUrl = mediafiles + path`. See `resolveFileUrl`.
+4. **Sign the URL.** BunkrDL `GET`s
+   `https://glb-apisign.cdn.cr/sign?path=<encodeURIComponent(pathname)>` (no
+   cookies) for a short-lived `{ token, ex }`, then appends `n=<filename>`,
+   `token`, and `ex` to `rawUrl`. The signature authorises the download — **no
+   `Referer` is needed**, and the _unsigned_ URL returns `403`. See `signUrl`.
 
-If downloads suddenly stop working, the likely culprit is step 2/3 — check the
-current scheme against gallery-dl's
-[`bunkr.py`](https://github.com/mikf/gallery-dl/blob/master/gallery_dl/extractor/bunkr.py)
-and update `resolveFileUrl` / the `apiEndpoint` (and the download `Referer`)
-accordingly. If only the media host changed, the progress log names the blocked
-host so you know what to add to `@connect`. Bump `@version`.
+Each signed URL is then fetched with `GM_xmlhttpRequest` (cross-origin, with
+progress), rate-limited with jitter and exponential backoff on HTTP 429/503,
+then bin-packed into size-capped ZIPs via [JSZip](https://stuk.github.io/jszip/).
+The per-file page fetch in step 2 runs inside the same worker pool, so the
+concurrency setting still applies.
+
+If downloads suddenly stop working, the likely culprit is steps 2–4 — re-verify
+the resolver host/response shape, the sign endpoint, and the query-param names
+against a live file (a real-browser User-Agent is required), then update
+`parseFilePage` / `resolveFileUrl` / `signUrl` accordingly. If only the media
+host changed, the progress log names the blocked host so you know what to add to
+`@connect`. Bump `@version`.
 
 ## Security & permissions
 
@@ -164,16 +177,23 @@ This script ships verbatim (no build step) so you can read every line.
   manager):
   `sha512-XMVd28F1oH/O71fzwBnV7HucLxVwtxf26XV8P4wPk26EDxuGZ91N8bsOttmnomcCD3CS5ZMRL50H0GgOHvegtg==`
 - **`@connect` is scoped to the hosts actually used** (verified live): the
-  resolution API on `bunkr.ru` (apidl.bunkr.ru), album HTML on the various Bunkr
-  TLDs, media on **`cdn.cr`**, and `balbums.st` for its cards. There is **no
-  `@connect *`**. Bunkr does rotate CDN _subdomains_ (e.g. `c5bu-b.cdn.cr`),
-  which `@connect cdn.cr` already covers; if it ever moves media to a brand-new
-  CDN _domain_, downloads fail and the progress log names the blocked host so it
-  can be added here (and reported upstream).
-- **No page data is exfiltrated.** Requests go only to Bunkr's API, the resolved
-  CDN URLs, and (for balbums cards) the linked album page. The album title is
-  used only for ZIP filenames and is HTML-unescaped in a detached `<textarea>`
-  (no HTML is ever injected into the page; all UI uses `textContent`).
+  per-file resolver on **`dl.bunkr.<tld>`** (a subdomain of the album's
+  `bunkr.<tld>`), the signer **`glb-apisign.cdn.cr`** and the rotating media host
+  **`*.cdn.cr`** (both subdomains of `cdn.cr`), album/file HTML on the various
+  Bunkr TLDs, and `balbums.st` for its cards. Because userscript `@connect`
+  matches subdomains, the existing `bunkr.<tld>` and `cdn.cr` entries already
+  cover all of these — **no new entries were needed**, and there is **no
+  `@connect *`**. The resolver host is read from the file page's download button
+  and **allowlisted to `dl.bunkr.<tld>`** before the resolve POST (which echoes
+  the file id), so a tampered page can't redirect it elsewhere; the media host is
+  likewise checked to be `*.cdn.cr`. If Bunkr ever moves media to a brand-new CDN
+  _domain_, downloads fail and the progress log names the blocked host so it can
+  be added here (and reported upstream).
+- **No page data is exfiltrated.** Requests go only to Bunkr's per-file resolver,
+  the CDN signer, the resolved CDN URLs, and (for balbums cards) the linked album
+  page. The album title is used only for ZIP filenames and is HTML-unescaped via
+  pure string work (no HTML is ever injected into the page; all UI uses
+  `textContent`).
 - **Grants** are limited to what the features need: `GM_xmlhttpRequest`
   (cross-origin download), `GM_setValue`/`GM_getValue`/`GM_deleteValue`/`GM_listValues`
   (settings + resume storage), `GM_registerMenuCommand` (settings menu),
