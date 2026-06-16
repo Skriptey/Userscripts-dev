@@ -49,7 +49,11 @@ panel frozen at "0/1 · 0 B" with no `catch` (the real reason in-browser downloa
 looked like a hang). **v1.5.3** adds a visible ZIP-build progress indicator
 (`setZipping`: determinate % plus a compositor "sheen" so a live zip is distinct
 from a frozen one) and surfaces ZIP build failures on the panel (`zipFailed`), not
-just the scrolling log.
+just the scrolling log. **v1.5.4** makes the settings menu re-register on change
+(`refreshMenu` tracks command ids + `@grant GM_unregisterMenuCommand`) so each
+"(current: …)" label refreshes on reopen instead of looking stale until a reload
+(userscript managers can't repaint a menu label in place; toggles already applied
+immediately via `saveSetting` — only the label was stale).
 
 ## Why v1.4.0 is stuck at "0/1 · 0 B" (root causes)
 
