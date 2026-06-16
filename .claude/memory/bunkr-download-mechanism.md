@@ -39,7 +39,14 @@ ex=<ex>`. GET it — **no special Referer needed**; the `token`/`ex` signature i
    binary (cross-origin; arraybuffer/blob).
 
 **@connect:** `dl.bunkr.<tld>` (resolver), `glb-apisign.cdn.cr` (signer),
-`cdn.cr` (media), the bunkr TLDs (album/file HTML), `balbums.st`.
+`cdn.cr` (media — rotating `*.cdn.cr`, so it relies on subdomain matching), the
+bunkr TLDs (album/file HTML), `balbums.st`. **v1.5.2** adds **explicit**
+`dl.bunkr.cr` + `glb-apisign.cdn.cr` entries (belt-and-braces for managers that
+don't subdomain-match — though TM/VM/GM all do, so this was hardening, not the
+fix), gives non-blob API calls a **45 s timeout**, and **surfaces failures**
+(panel `❌` + `[BunkrDL] … failed` console log) instead of leaving `downloadSingleFile`'s
+panel frozen at "0/1 · 0 B" with no `catch` (the real reason in-browser downloads
+looked like a hang).
 
 ## Why v1.4.0 is stuck at "0/1 · 0 B" (root causes)
 
