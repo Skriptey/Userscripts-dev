@@ -32,6 +32,28 @@ never paste or enter anything.
 One call to Apple's catalog API returns `audioTraits` (formats), `upc` (barcode)
 and per-track `isrc` — the same data the player has, just surfaced.
 
+**Q. Why do some tracks show their own formats in the panel?**
+A track can carry formats the album-level set doesn't — e.g. a single Dolby Atmos
+or Spatial Audio track on an album that's otherwise stereo. When that happens, the
+panel's track table adds a **Formats** column and shows badges for the tracks that
+**differ** (rows that match the album stay blank, and the column is hidden entirely
+when every track matches). Turn it off with **Per-track formats column** in the
+menu.
+
+**Q. "Submit to MagicISRC" used to open a blank page — what changed?**
+MagicISRC attaches ISRCs to a specific **MusicBrainz release**, so an ISRC list
+alone isn't enough. Now, when you click **Submit to MagicISRC ↗**, the script
+looks the release up by the album's **barcode** on MusicBrainz and opens MagicISRC
+pre-filled with that release and its ISRCs. If the album has no barcode, or
+MusicBrainz doesn't have a release for that barcode yet, you'll get a message to
+use the **Harmony** button to match or add the release first — it won't open
+MagicISRC blank. The MusicBrainz lookup happens only when you click the button.
+
+**Q. The "Animated cover-art resolution" menu item looked like it did nothing.**
+It used to cycle L → XL → Max on each click, but userscript managers can't refresh
+a menu label live, so it looked stuck. It now opens a small **prompt** — type
+`L`, `XL`, or `Max` (1080 / 2160 / highest) and it saves your choice.
+
 **Q. The badges didn't appear on an album.**
 Apple Music's layout class names change often, so inline badge placement is
 best-effort. The floating **ITAM ▾** button always opens the panel with formats,

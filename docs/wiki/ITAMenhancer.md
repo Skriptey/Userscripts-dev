@@ -25,9 +25,13 @@ with one-click copy and a [MagicISRC](https://magicisrc.kepstin.ca/) link.
 - **Format badges** — Lossless / Hi-Res Lossless / Dolby Atmos / Spatial Audio,
   inline near the title and in the panel.
 - **Barcode (UPC)** and **per-track ISRCs**, in a clean table.
+- **Per-track formats** — when a track's formats differ from the album-level set
+  (e.g. one Atmos/Spatial track on a stereo album), the track table gains a
+  **Formats** column showing badges for the differing tracks only (toggleable).
 - **One-click copy** — barcode, a single ISRC (click it), all ISRCs, or the whole
   record as JSON.
-- **MagicISRC** submit link for the album's ISRCs.
+- **MagicISRC** submit link — resolves the album's **MusicBrainz release** by its
+  barcode, then opens MagicISRC pre-filled with the release and its ISRCs.
 - **Harmony lookup** — opens a [Harmony](https://harmony.pulsewidth.org.uk/)
   cross-service release lookup, providers pre-selected and UPC pre-filled (albums).
 - **Cover-art download** — static (highest-res JPEG); and when the album has
@@ -42,16 +46,17 @@ with one-click copy and a [MagicISRC](https://magicisrc.kepstin.ca/) link.
 
 Userscript-manager menu (toolbar icon, on an Apple Music page):
 
-| Setting                        | Default            | Notes                                             |
-| ------------------------------ | ------------------ | ------------------------------------------------- |
-| Show audio formats             | on                 | Master toggle for format badges (inline + panel). |
-| Show barcodes (UPC) & ISRCs    | on                 | Master toggle for barcode + ISRC section/button.  |
-| Inline format badges           | on                 | Sub-option of _Show audio formats_.               |
-| Integrate Harmony lookup       | on                 | The **Harmony ↗** header/panel button (albums).   |
-| Download cover art button      | on                 | Static + animated cover-art control.              |
-| Animated cover-art resolution  | L                  | L=1080 · XL=2160 · Max=highest (XL/Max are huge). |
-| Locale override                | storefront default | API locale, e.g. `en-US`.                         |
-| Clear cached Apple Music token | —                  | Re-captured on next use.                          |
+| Setting                        | Default            | Notes                                                                                 |
+| ------------------------------ | ------------------ | ------------------------------------------------------------------------------------- |
+| Show audio formats             | on                 | Master toggle for format badges (inline + panel).                                     |
+| Show barcodes (UPC) & ISRCs    | on                 | Master toggle for barcode + ISRC section/button.                                      |
+| Per-track formats column       | on                 | Sub-option of _Show barcodes & ISRCs_: per-track Formats column for differing tracks. |
+| Inline format badges           | on                 | Sub-option of _Show audio formats_.                                                   |
+| Integrate Harmony lookup       | on                 | The **Harmony ↗** header/panel button (albums).                                       |
+| Download cover art button      | on                 | Static + animated cover-art control.                                                  |
+| Animated cover-art resolution  | L                  | Prompts for L=1080 · XL=2160 · Max=highest (XL/Max huge).                             |
+| Locale override                | storefront default | API locale, e.g. `en-US`.                                                             |
+| Clear cached Apple Music token | —                  | Re-captured on next use.                                                              |
 
 Each feature set toggles independently from the manager's menu; the panel shows
 only the enabled sets.
