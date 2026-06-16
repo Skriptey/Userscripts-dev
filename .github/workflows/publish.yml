@@ -107,6 +107,8 @@ jobs:
           if git diff --cached --quiet; then
             echo "No changes to publish."
           else
-            git commit -m "Publish from Userscripts-dev@${GITHUB_SHA:0:7}"
+            # Generic message — the public history must not reference the private
+            # dev repo (no repo name, no dev SHA).
+            git commit -m "Publish Skriptey Userscripts ($(date -u +%F))"
             git push origin HEAD:main
           fi
