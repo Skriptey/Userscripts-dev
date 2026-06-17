@@ -1,6 +1,6 @@
 ---
 name: itam-enhancer-mechanism
-description: How ITAM Enhancer reads Apple Music data (the player's own catalog credential + optional logged-in Media-User-Token + amp-api) — read before fixing ITAMenhancer.
+description: How ITAM Enhancer reads Apple Music data (the player's own catalog credential + optional logged-in Media-User-Token + amp-api) on music.apple.com AND classical.music.apple.com — read before fixing ITAMenhancer.
 metadata:
   type: reference
 ---
@@ -35,6 +35,42 @@ Origin). `@connect amp-api.music.apple.com`. Fields used:
 `data[0].relationships.tracks.data[].attributes.isrc` (album) or `.isrc` on the
 song/music-video itself. `<type>` ∈ {album, song, music-video}; id is the last
 numeric path segment, `<cc>` is `pathname` segment 1.
+
+**Hosts & iTunes (v1.4.0, verified live 2026-06-17):** runs on TWO hosts —
+`music.apple.com` AND `classical.music.apple.com` (Apple Music Classical, a live
+MusicKit/Vite web app). Classical reads the **same catalog**: its album pages are
+`/<cc>/album/<id>` (slug omitted) and resolve through the **identical** amp-api
+endpoint with the identical shape (upc, isrc, audioTraits, artwork, editorialVideo)
+— verified by scraping a token from the classical Vite bundle (`/assets/index~….js`,
+matches the existing `script[crossorigin][src*="/assets/index"]` selector) and
+hitting `amp-api.music.apple.com/v1/catalog/us/albums/1375814280`. So token
+capture + the API call + cover-art + MagicISRC all work UNCHANGED; the only
+host-specific tweak is the Harmony link (below). `itunes.apple.com` is deliberately
+NOT `@match`ed: Apple 301-redirects every legacy iTunes music link
+(`/<cc>/album/<slug>/<id>`, `/<cc>/album/id<id>`, `?i=<track>`) server-side to
+`music.apple.com` before any page renders, so they're already covered. The
+`@connect itunes.apple.com` is UNRELATED to matching and IS load-bearing — animated
+cover-art HLS is hosted on `mvod.itunes.apple.com` (confirmed: editorialVideo
+`.video` URLs resolve there). Don't remove it.
+
+**Harmony normalisation (v1.4.0):** Harmony's Apple provider recognises only the
+`music.apple.com` host, so `appleMusicCanonicalUrl()` rebuilds a slugless
+`https://music.apple.com/<cc>/<type>/<id>` from `parsePage()` (shared catalog id →
+still matches) for both Harmony spots (`openHarmony` + the panel href). Previously
+they passed `location.origin + location.pathname`, which on classical would hand
+Harmony an unparseable host.
+
+**Classical Work column (v1.4.0):** classical tracks carry `attributes.workName`
+and `attributes.movementName` (verified: Brett Dean _Hamlet_ track → work
+"Hamlet, Act I", movement "Scene 1, …"). `parseEntity` now stores `track.workName`
+and `track.movementName` (album tracks + the single song). The panel adds a
+**Work** column gated on toggle `classicalInfo` (menu label "Classical Work
+column", default on, under `showBarcodeIsrc`) AND `tracks.some(t => t.workName)`;
+per-row cell blank when absent. Header/row column order:
+`# · Title · [Work] · Artist · [Composer] · ISRC · [Formats]`. NOTE: `movementName`
+is captured but deliberately NOT shown as a column — the track Title already
+carries the movement inline; it surfaces only in the Copy-as-JSON export. Keep the
+user-facing wording "Work" (not "work/movement") so the label matches the UI.
 
 **Per-track formats (v1.3.0):** albums request `extend=editorialVideo,audioTraits`
 so each track returns its own `.audioTraits` — a track CAN differ from the

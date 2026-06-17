@@ -1,12 +1,14 @@
 // ==UserScript==
 // @name          ITAM Enhancer
 // @namespace     https://github.com/Skriptey/Userscripts
-// @version       1.3.0
-// @description   iTunes/Apple Music Enhancer — shows audio formats (album + per-track), barcodes (UPC) and per-track ISRCs with one-click copy and a MagicISRC link (resolved via a MusicBrainz barcode lookup), adds inline album-header buttons, a Harmony cross-service lookup, and cover-art download (static + animated/motion artwork), on music.apple.com pages.
+// @version       1.4.0
+// @description   iTunes/Apple Music Enhancer — shows audio formats (album + per-track), barcodes (UPC) and per-track ISRCs with one-click copy and a MagicISRC link (resolved via a MusicBrainz barcode lookup), adds inline album-header buttons, a Harmony cross-service lookup, and cover-art download (static + animated/motion artwork) — on Apple Music (music.apple.com) and Apple Music Classical (classical.music.apple.com), with a per-track Work column for classical releases.
 // @author        Skriptey
 // @license       GPL-3.0-or-later
 // @match         https://music.apple.com/*
+// @match         https://classical.music.apple.com/*
 // @exclude-match https://music.apple.com/includes/commerce/fetch-proxy.html
+// @exclude-match https://classical.music.apple.com/includes/commerce/fetch-proxy.html
 // @run-at        document-idle
 // @grant         unsafeWindow
 // @grant         GM_xmlhttpRequest
@@ -46,8 +48,29 @@
 //   https://magicisrc.kepstin.ca/
 //
 // ===========================================================================
-//  ITAM Enhancer — how it works (verified live against amp-api 2026-06-15)
+//  ITAM Enhancer — how it works
+//    (amp-api verified live 2026-06-15; Apple Music Classical 2026-06-17)
 // ===========================================================================
+//
+//  WHERE IT RUNS — two hosts, one catalog:
+//    • music.apple.com — the main Apple Music web player.
+//    • classical.music.apple.com — Apple Music Classical's web app. It is the
+//      same MusicKit/Vite stack reading the SAME catalog: classical album pages
+//      are /<cc>/album/<id> (the slug is simply omitted) and resolve through the
+//      very same amp-api catalog endpoint with an identical response shape (upc,
+//      isrc, audioTraits, artwork, editorialVideo). So token capture, the API
+//      call, cover-art and MagicISRC all work UNCHANGED — we only (a) match the
+//      extra host and (b) normalise the Harmony link to a music.apple.com URL
+//      (Harmony's Apple provider recognises only that host; the catalog id is the
+//      same, so it still matches). Classical tracks also carry workName /
+//      movementName, surfaced as an optional "Work" column.
+//    • itunes.apple.com — deliberately NOT matched, and it needs no match: Apple
+//      301-redirects every legacy iTunes music link server-side
+//      (/<cc>/album/<slug>/<id>, /<cc>/album/id<id>, …?i=<track>) to
+//      music.apple.com BEFORE any page renders, so those links already land where
+//      the script runs. The `@connect itunes.apple.com` is unrelated to page
+//      matching — it is required because the animated cover-art HLS streams are
+//      hosted on mvod.itunes.apple.com (see downloadMotionBlob).
 //
 //  Apple Music's web player calls Apple's catalog API (amp-api.music.apple.com)
 //  using credentials it already holds, and ITAM Enhancer reuses those NATIVE
@@ -90,7 +113,8 @@
 //         files at XL/Max (the 2160 videos are too large to ZIP in-page).
 //       • A details panel (formats, barcode, metadata, a track table with ISRCs
 //         and — for albums where a track's formats differ from the album-level
-//         set — a per-track "Formats" column, one-click copy, MagicISRC +
+//         set — a per-track "Formats" column, plus an optional "Work" column for
+//         classical releases that name a parent work, one-click copy, MagicISRC +
 //         Harmony links, "copy as JSON").
 //       • Optional inline format badges near the title.
 //
@@ -121,7 +145,8 @@
   /* global JSZip */ // provided by the pinned @require (cdnjs jszip 3.10.1)
 
   // Belt-and-braces guard: the manager's @exclude-match plus an explicit check
-  // for Apple Music's commerce iframe (same origin) so we don't run twice.
+  // for Apple Music's commerce iframe so we don't run twice. The pathname test is
+  // host-agnostic, so it covers the same iframe on classical.music.apple.com too.
   if (location.pathname === '/includes/commerce/fetch-proxy.html') return;
   if (window.__itamEnhancer_loaded) return;
   window.__itamEnhancer_loaded = true;
@@ -169,6 +194,7 @@
     showFormats: true, // FEATURE: audio-format badges (inline + in the panel)
     showBarcodeIsrc: true, // FEATURE: barcode (UPC) + per-track ISRCs (in the panel)
     perTrackFormats: true, // sub-option of showBarcodeIsrc: per-track "Formats" column for tracks whose formats differ from the album-level set
+    classicalInfo: true, // FEATURE: classical "Work" column in the track table (from each track's workName; shown only when present — e.g. Apple Music Classical / any classical release)
     autoBadges: true, // sub-option of showFormats: also inject badges inline near the title
     harmonyLookup: true, // FEATURE: "Harmony ↗" header/panel button (album cross-service lookup)
     coverArt: true, // FEATURE: "Download cover art" header/panel button (static + animated)
@@ -291,11 +317,27 @@
     return `${HARMONY_BASE}/release?${p.toString()}`;
   }
 
+  /** The canonical music.apple.com URL for the current entity. On
+   *  classical.music.apple.com (and any future Apple Music host) Harmony's Apple
+   *  provider only recognises the music.apple.com host — but the catalog id is
+   *  shared, so we rebuild a slugless music.apple.com URL from the parsed page
+   *  (`https://music.apple.com/<cc>/<type>/<id>`). Falls back to the current page
+   *  URL if the path can't be parsed. */
+  function appleMusicCanonicalUrl() {
+    const page = parsePage();
+    return page
+      ? `https://music.apple.com/${page.country}/${page.type}/${page.id}`
+      : location.origin + location.pathname;
+  }
+
   /** Open Harmony for the current album page in a new tab. Apple intercepts
    *  in-page link clicks, so the window is opened explicitly. */
   function openHarmony(model) {
-    const appleUrl = location.origin + location.pathname;
-    window.open(buildHarmonyUrl(appleUrl, model && model.upc), '_blank', 'noopener');
+    window.open(
+      buildHarmonyUrl(appleMusicCanonicalUrl(), model && model.upc),
+      '_blank',
+      'noopener',
+    );
   }
 
   // --- MagicISRC via a MusicBrainz barcode lookup ---------------------------
@@ -307,7 +349,7 @@
   const MUSICBRAINZ_BASE = 'https://musicbrainz.org/ws/2';
   // MusicBrainz REQUIRES a descriptive User-Agent and rate-limits ~1 req/sec.
   // GM_info gives the live @version so the UA stays in step with the script.
-  const MB_USER_AGENT = `ITAMEnhancer/${(typeof GM_info !== 'undefined' && GM_info?.script?.version) || '1.3.0'} (https://github.com/Skriptey/Userscripts)`;
+  const MB_USER_AGENT = `ITAMEnhancer/${(typeof GM_info !== 'undefined' && GM_info?.script?.version) || '1.4.0'} (https://github.com/Skriptey/Userscripts)`;
 
   /** Look up a MusicBrainz release MBID by barcode (UPC). Resolves to the MBID
    *  string (preferring an Official release), or null when there are no matches.
@@ -770,6 +812,14 @@
           composer: t.attributes.composerName,
           isrc: t.attributes.isrc || '',
           releaseDate: t.attributes.releaseDate || '',
+          // Classical metadata: the parent work and the movement within it. Apple
+          // populates these for classical releases (e.g. on Apple Music Classical);
+          // empty for non-classical tracks. The panel surfaces workName as an
+          // optional "Work" column (when classicalInfo is on and any track names a
+          // work); movementName is kept for the Copy-as-JSON export — the track
+          // Title already shows it inline, so it gets no column of its own.
+          workName: t.attributes.workName || '',
+          movementName: t.attributes.movementName || '',
           // Per-track formats (present only with extend=audioTraits). A track
           // CAN differ from the album-level set; the panel flags such tracks.
           audioTraits: t.attributes.audioTraits || [],
@@ -786,6 +836,8 @@
           artist: a.artistName || '',
           isrc: a.isrc || '',
           releaseDate: a.releaseDate || '',
+          workName: a.workName || '',
+          movementName: a.movementName || '',
           audioTraits: a.audioTraits || [],
           formats: formatBadges(a.audioTraits),
         },
@@ -1107,7 +1159,7 @@
       const harmony = el('a', {
         class: 'itam-btn',
         text: 'Look up in Harmony ↗',
-        href: buildHarmonyUrl(location.origin + location.pathname, model.upc),
+        href: buildHarmonyUrl(appleMusicCanonicalUrl(), model.upc),
         target: '_blank',
         rel: 'noopener',
       });
@@ -1138,11 +1190,16 @@
       const showFormatsCol =
         settings.perTrackFormats &&
         model.tracks.some((t) => traitsDiffer(t.audioTraits, model.audioTraits));
+      // "Work" column (classical): shown only when the toggle is on AND at least
+      // one track names its parent work. Cells are blank for tracks without one,
+      // so non-classical releases never grow the column.
+      const showWorkCol = settings.classicalInfo && model.tracks.some((t) => t.workName);
       const table = el('table', { class: 'itam-table' });
       const headRow = el('tr');
       [
         '#',
         'Title',
+        ...(showWorkCol ? ['Work'] : []),
         'Artist',
         ...(hasComposer ? ['Composer'] : []),
         'ISRC',
@@ -1154,6 +1211,9 @@
         const tr = el('tr');
         tr.append(el('td', { text: multiDisc ? `${t.disc}.${t.track}` : String(t.track || '') }));
         tr.append(el('td', { text: t.name }));
+        // Work cell — blank for tracks that don't name a parent work (single-
+        // movement pieces, or non-classical tracks).
+        if (showWorkCol) tr.append(el('td', { text: t.workName || '' }));
         tr.append(el('td', { text: t.artist }));
         if (hasComposer) tr.append(el('td', { text: t.composer || '' }));
         tr.append(
@@ -1209,6 +1269,15 @@
         saveSetting('perTrackFormats', !settings.perTrackFormats);
         toast(
           `Per-track formats ${settings.perTrackFormats ? 'on' : 'off'} (needs "Show barcodes & ISRCs"; reload)`,
+        );
+      },
+    );
+    GM_registerMenuCommand(
+      `Classical Work column: ${settings.classicalInfo ? 'on' : 'off'}`,
+      () => {
+        saveSetting('classicalInfo', !settings.classicalInfo);
+        toast(
+          `Classical Work column ${settings.classicalInfo ? 'on' : 'off'} (needs "Show barcodes & ISRCs"; reload)`,
         );
       },
     );

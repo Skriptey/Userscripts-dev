@@ -32,6 +32,24 @@ never paste or enter anything.
 One call to Apple's catalog API returns `audioTraits` (formats), `upc` (barcode)
 and per-track `isrc` — the same data the player has, just surfaced.
 
+**Q. Does it work on Apple Music Classical?**
+Yes. **Apple Music Classical** (`classical.music.apple.com`) is the same web stack
+on the same catalog, so everything works there too — formats, barcode, ISRCs,
+cover art and all. Classical releases also name each track's parent **work**, so
+the panel adds an extra **Work** column (turn it off with **Classical Work
+column** in the menu).
+
+**Q. What about old `itunes.apple.com` links?**
+They just work — you don't need to do anything. Apple redirects every legacy
+iTunes Store / iTunes Preview music link to `music.apple.com` before the page
+loads, so you land on Apple Music, where the script runs.
+
+**Q. What's the "Work" column in the track table?**
+On classical releases each track belongs to a larger **work** (e.g. a symphony or
+opera act); the **Work** column shows it so you can see the grouping at a glance.
+It only appears when at least one track names a work, and rows without one stay
+blank — so ordinary pop/rock albums never show it.
+
 **Q. Why do some tracks show their own formats in the panel?**
 A track can carry formats the album-level set doesn't — e.g. a single Dolby Atmos
 or Spatial Audio track on an album that's otherwise stereo. When that happens, the
