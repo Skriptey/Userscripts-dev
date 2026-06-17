@@ -99,6 +99,10 @@ done, continues the ZIP numbering, and only downloads what's missing. Each
 download is also size-checked against the manifest and retried if it's truncated.
 Use **Clear resume data** in the menu to start an album over from scratch.
 
+The progress panel has a **Cancel** button. Cancelling stops fetching new files
+but still **saves anything already downloaded** (and records it for resume), so
+completed files aren't wasted — only in-progress / not-yet-started files stop.
+
 ## Settings
 
 Open your userscript manager's menu (its toolbar icon, while on a supported

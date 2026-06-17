@@ -100,7 +100,9 @@ sometimes `%20`/`%xx`); BunkrDL turns these back into real characters, so
 closes (or some files fail) mid-album, re-running the same album downloads only
 what's missing and continues the ZIP numbering. Each download is checked against
 the manifest's expected size and retried if it came up short. (Use **Clear resume
-data** in the menu to forget all saved progress.)
+data** in the menu to forget all saved progress.) **Cancelling** stops fetching
+new files but still **saves anything already downloaded** (and records it for
+resume), so you don't lose completed files.
 
 ## Settings
 
@@ -226,10 +228,11 @@ This script ships verbatim (no build step) so you can read every line.
   `textContent`).
 - **Grants** are limited to what the features need: `GM_xmlhttpRequest`
   (cross-origin download), `GM_setValue`/`GM_getValue`/`GM_deleteValue`/`GM_listValues`
-  (settings + resume storage), `GM_registerMenuCommand` (settings menu),
-  `GM_notification` (status), `GM_addStyle` (UI), `GM_download` (optional save
-  path; otherwise ZIPs save via a plain `<a download>` click), and `unsafeWindow`
-  (read `window.albumFiles`).
+  (settings + resume storage), `GM_registerMenuCommand` /
+  `GM_unregisterMenuCommand` (the settings menu, re-registered so its
+  "(current: …)" labels refresh), `GM_notification` (status), `GM_addStyle` (UI),
+  `GM_download` (optional save path; otherwise ZIPs save via a plain
+  `<a download>` click), and `unsafeWindow` (read `window.albumFiles`).
 
 ## Troubleshooting
 

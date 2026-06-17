@@ -258,6 +258,14 @@ No (as of v1.7.0). When you cancel, BunkrDL stops fetching new files but still
 **saves everything it had already downloaded** and queued, so completed files
 aren't wasted. Only the in-progress and not-yet-started files are skipped.
 
+**Q. Spaces in my filenames show up as `+` or `%20`. Can that be fixed?**
+BunkrDL already decodes them — `My+File%20(1).mp4` is saved as
+`My File (1).mp4`, both for ZIP entries and individual downloads.
+
+**Q. I get dozens of "Save" prompts on a huge album.**
+Turn on **Save via GM_download** in settings — the userscript manager then saves
+files to your download folder without a per-file dialog.
+
 ## MetaIncDL
 
 **Q. Is this safe for my account?**
@@ -292,11 +300,3 @@ Only ones your session can already view, and only after you confirm the one-time
 Meta's internal endpoints and GraphQL `doc_id`s rotate and can't be tested
 without a live logged-in browser. Some surfaces (especially Facebook) may need
 tuning. Please report what works and what doesn't.
-
-**Q. Spaces in my filenames show up as `+` or `%20`. Can that be fixed?**
-BunkrDL already decodes them — `My+File%20(1).mp4` is saved as
-`My File (1).mp4`, both for ZIP entries and individual downloads.
-
-**Q. I get dozens of "Save" prompts on a huge album.**
-Turn on **Save ZIPs via GM_download** in settings — the userscript manager then
-saves files to your download folder without a dialog per ZIP.

@@ -79,25 +79,25 @@ fetching and saving are decoupled so a slow save dialog never stalls the queue.
 
 Every feature is an **independent toggle**, persisted via GM storage:
 
-| Setting                                 | Default        | What it does                                                |
-| --------------------------------------- | -------------- | ----------------------------------------------------------- |
-| Profile Download dropdown               | on             | The **⬇ Download ▾** control on a profile.                  |
-| Per-item overlay icon                   | on             | Corner download glyph on a single post/reel/story.          |
-| Timeline Photos / Videos                | on             | Include images / videos in profile bulk runs.               |
-| Stories / Reels / Highlights            | on             | Each download type, independently.                          |
-| Own feed / FYP bulk download            | on             | The home-feed grab.                                         |
-| Feed / FYP item cap                     | 200            | Hard cap on the infinite feed.                              |
-| Authorisation gate (Stories/Highlights) | on             | One-time "I'm authorised" confirmation.                     |
-| ZIP bundling                            | off            | Bundle into size-capped ZIPs vs. individual files.          |
-| Max ZIP size                            | 1024 MiB       | Target cap per ZIP.                                         |
-| Compression                             | STORE          | `STORE` (no recompress) or `DEFLATE`.                       |
-| Save via GM_download                    | off            | Manager saves with no per-file dialog.                      |
-| Pre-flight confirmation                 | on             | Confirm count before a bulk job starts.                     |
-| webp fallback                           | png            | `png` / `jpg` / `keep` (native JPEG is always tried first). |
-| Delay between pages / jitter            | 2500 / 1500 ms | Polite pacing between enumeration requests.                 |
-| CDN download concurrency                | 3              | Parallel byte downloads (not GraphQL-throttled).            |
-| Enumeration window cap (/11 min)        | 18             | Max enumeration requests per rolling 11 minutes.            |
-| Reset MetaIncDL settings to defaults    | —              | Restore all settings.                                       |
+| Setting                                 | Default        | What it does                                                       |
+| --------------------------------------- | -------------- | ------------------------------------------------------------------ |
+| Profile Download dropdown               | on             | The **⬇ Download ▾** control on a profile.                         |
+| Per-item overlay icon                   | on             | Floating **⬇ Download this post** button on a post/reel permalink. |
+| Timeline Photos / Videos                | on             | Include images / videos in profile bulk runs.                      |
+| Stories / Reels / Highlights            | on             | Each download type, independently.                                 |
+| Own feed / FYP bulk download            | on             | The home-feed grab.                                                |
+| Feed / FYP item cap                     | 200            | Hard cap on the infinite feed.                                     |
+| Authorisation gate (Stories/Highlights) | on             | One-time "I'm authorised" confirmation.                            |
+| ZIP bundling                            | off            | Bundle into size-capped ZIPs vs. individual files.                 |
+| Max ZIP size                            | 1024 MiB       | Target cap per ZIP.                                                |
+| Compression                             | STORE          | `STORE` (no recompress) or `DEFLATE`.                              |
+| Save via GM_download                    | off            | Manager saves with no per-file dialog.                             |
+| Pre-flight confirmation                 | on             | Confirm count before a bulk job starts.                            |
+| webp fallback                           | png            | `png` / `jpg` / `keep` (native JPEG is always tried first).        |
+| Delay between pages / jitter            | 2500 / 1500 ms | Polite pacing between enumeration requests.                        |
+| CDN download concurrency                | 3              | Parallel byte downloads (not GraphQL-throttled).                   |
+| Enumeration window cap (/11 min)        | 18             | Max enumeration requests per rolling 11 minutes.                   |
+| Reset MetaIncDL settings to defaults    | —              | Restore all settings.                                              |
 
 ## How it works (for maintainers)
 
@@ -143,7 +143,8 @@ script with thin per-platform adapters.
 - **A checkpoint/challenge appeared.** Stop, open the site normally and clear it
   before trying again, and raise the delays / lower the cap.
 - **Only some media downloaded.** Meta's CDN URLs are signed and expire — large
-  grabs that sit too long can 403; re-run (resume skips what's done).
+  grabs that sit too long can 403; just re-run the grab (already-saved files are
+  re-downloaded — there's no resume yet).
 
 ## License
 

@@ -131,8 +131,6 @@
     compression: 'STORE', // 'STORE' (no recompress) or 'DEFLATE'
     useGmDownload: false, // save via GM_download (no per-file dialog)
     confirm: true, // pre-flight summary + confirmation before a bulk job
-    resume: true, // remember completed items per profile/run
-    verifySize: false, // re-download files shorter than their reported size
     // format
     webpFallback: 'png', // when only webp is reachable: 'png' | 'jpg' | 'keep'
     // throttling (account safety)
@@ -1858,7 +1856,6 @@
       .midl-dd-menu{display:none;position:absolute;bottom:46px;right:0;background:#1c1c1e;border:1px solid #3a3a3c;border-radius:8px;overflow:hidden;min-width:180px;box-shadow:0 6px 20px rgba(0,0,0,.4)}
       .midl-dd-item{display:block;width:100%;text-align:left;background:none;border:0;color:#fff;padding:10px 14px;font-size:13px;cursor:pointer}
       .midl-dd-item:hover{background:#0a84ff}
-      .midl-overlay-btn{position:absolute;top:8px;right:8px;z-index:60;width:30px;height:30px;border:0;border-radius:50%;background:rgba(0,0,0,.6);color:#fff;font-size:15px;cursor:pointer;display:flex;align-items:center;justify-content:center}
       .midl-panel{position:fixed;z-index:2147483601;bottom:20px;right:20px;width:340px;background:#1c1c1e;color:#fff;border:1px solid #3a3a3c;border-radius:12px;padding:14px;font-family:system-ui,Arial,sans-serif;font-size:13px;box-shadow:0 8px 30px rgba(0,0,0,.5)}
       .midl-title{font-weight:700;margin-bottom:8px}
       .midl-current{opacity:.85;margin-bottom:6px;word-break:break-all;min-height:1.2em}

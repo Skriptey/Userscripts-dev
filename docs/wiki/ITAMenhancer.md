@@ -22,9 +22,9 @@ covered automatically (Apple redirects them to Apple Music).
 ## Features
 
 - **Inline album-header buttons** — **Barcode & ISRCs** (opens the panel),
-  **Download cover art**, **Download Lyrics** (logged-in), and **Harmony ↗**, placed
-  after the format badges. Each is independently toggleable; the floating **ITAM ▾**
-  launcher remains as a fallback.
+  **Download cover art**, **Download Lyrics** (logged-in), **Find ISWCs**, and
+  **Harmony ↗**, placed after the format badges. Each is independently toggleable;
+  the floating **ITAM ▾** launcher remains as a fallback.
 - **Format badges** — Lossless / Hi-Res Lossless / Dolby Atmos / Spatial Audio,
   inline near the title and in the panel.
 - **Barcode (UPC)** and **per-track ISRCs**, in a clean table.
