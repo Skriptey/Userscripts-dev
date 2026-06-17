@@ -205,6 +205,29 @@ touches; multiple userscripts → multiple labels. Create any missing label firs
 label (e.g. `documentation`, `tooling`) or none. Set labels at creation:
 `gh pr create … --label "<slug>"` (repeat `--label` per userscript).
 
+## ⭐ Standing task — one PR for related changes (no stacked-PR merge races)
+
+When several changes touch the **same resource(s)** — the same `scripts/<slug>/` file,
+or a tightly-coupled set (a feature **and** its companion script **and** their shared
+docs) — land them in a **single PR**, not a chain of stacked/dependent PRs. Stacked PRs
+that target one another race on merge order and **conflict on the shared file's
+`@version` bump and overlapping hunks**.
+
+- Prefer **one branch + one PR** that bundles the related work. Keep them as separate,
+  **atomic commits** within that PR for readability (one logical change per commit still
+  applies), and bump `@version` **once** to the final value.
+- **Never open a PR whose base is another open feature branch** for changes to the same
+  file — bundle into one PR instead.
+- One PR may **close several issues** (`Closes #A, #B`) and carry **several labels** (one
+  per userscript it touches) — these compose with the issue-tracking + PR-labelling tasks
+  above.
+- Split into **separate** PRs only when the changes touch **independent** resources that
+  cannot conflict (different `scripts/<slug>/` folders with **no shared files**) and there
+  is a reason to review/ship them separately.
+- If a stack has already been pushed, **consolidate** before merge: retarget the topmost
+  PR (which already contains every commit) to `main`, update its title/body to cover the
+  whole bundle, and close the intermediate PRs as superseded.
+
 ## ⭐ Standing task — write Issue/PR bodies with real line breaks
 
 Always pass multi-line GitHub Issue/PR bodies via **`--body-file <file>`** (write
