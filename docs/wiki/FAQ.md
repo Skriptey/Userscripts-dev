@@ -236,6 +236,20 @@ that grabs just that file; (2) on the file's own page (`/f/…`, `/v/…`, etc.)
 the floating **⬇ BunkrDL — Download** button. Either saves that one file
 directly (no ZIP).
 
+**Q. What are the sort / infinite-scroll / hover-preview features on the album
+index?**
+On the listing sites (**balbums.st** / **bunkr-albums.io**) BunkrDL adds, on top
+of the per-card download button: a **sort dropdown** (Default / Name A–Z / File
+count), **infinite scroll** (auto-loads the next page near the bottom), and
+**hover previews** (hover an album card to see thumbnails of its contents — click
+one to open that file). Each is an independent menu toggle, and each quietly does
+nothing if the page layout isn't recognised, so they can never break downloading.
+
+**Q. I cancelled a no-ZIP download — did I lose the files already downloaded?**
+No (as of v1.7.0). When you cancel, BunkrDL stops fetching new files but still
+**saves everything it had already downloaded** and queued, so completed files
+aren't wasted. Only the in-progress and not-yet-started files are skipped.
+
 **Q. Spaces in my filenames show up as `+` or `%20`. Can that be fixed?**
 BunkrDL already decodes them — `My+File%20(1).mp4` is saved as
 `My File (1).mp4`, both for ZIP entries and individual downloads.
