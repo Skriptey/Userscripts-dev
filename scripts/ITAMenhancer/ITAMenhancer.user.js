@@ -1,7 +1,7 @@
 // ==UserScript==
 // @name          ITAM Enhancer
 // @namespace     https://github.com/Skriptey/Userscripts
-// @version       1.7.2
+// @version       1.7.3
 // @description   iTunes/Apple Music Enhancer — shows audio formats (album + per-track), barcodes (UPC) and per-track ISRCs with one-click copy and a MagicISRC link (resolved via a MusicBrainz barcode lookup), adds inline album-header buttons, a Harmony cross-service lookup, cover-art download (static + animated/motion artwork), synced/word-by-word lyrics download, and per-track ISWC lookup (MusicBrainz + credits.fm) with MusicBrainz seeding — on Apple Music (music.apple.com) and Apple Music Classical (classical.music.apple.com), with a per-track Work column for classical releases.
 // @author        Skriptey
 // @license       GPL-3.0-or-later
@@ -1216,10 +1216,33 @@
       const zip = new JSZip();
       for (const r of out) zip.file(`${lyricsFileStem(r.t)}.${r.ext}`, r.text);
       const tag = tierLabel.replace(/[^a-z]/gi, '');
-      downloadBlob(
-        await zip.generateAsync({ type: 'blob' }),
-        `${safeName(model.artist)} - ${safeName(model.name)}_Lyrics_${tag}.zip`,
-      );
+      // The ZIP build is the ONLY async step after the (now-working) fetches, so a
+      // stall here is what made the lyrics "fetch everything, then nothing happens":
+      // an unbounded await with no error. NEVER lose the lyrics — race the build
+      // against a watchdog and fall back to saving each track as its own file.
+      console.log(`[ITAM] lyrics: zipping ${out.length} file(s)…`);
+      const saveIndividually = (why) => {
+        console.warn(
+          `[ITAM] lyrics: ZIP build ${why}; saving ${out.length} file(s) individually instead`,
+        );
+        for (const r of out)
+          downloadBlob(
+            new Blob([r.text], { type: 'text/plain;charset=utf-8' }),
+            `${lyricsFileStem(r.t)}.${r.ext}`,
+          );
+        toast(`Lyrics saved as ${out.length} files${note}`);
+      };
+      let blob;
+      try {
+        blob = await Promise.race([
+          zip.generateAsync({ type: 'blob' }),
+          new Promise((_, rej) => setTimeout(() => rej(new Error('timed out')), 20000)),
+        ]);
+      } catch (zipErr) {
+        return saveIndividually(zipErr.message);
+      }
+      console.log(`[ITAM] lyrics: zip ready (${blob.size} bytes), saving`);
+      downloadBlob(blob, `${safeName(model.artist)} - ${safeName(model.name)}_Lyrics_${tag}.zip`);
       toast(`Lyrics ZIP saved (${out.length} of ${tracks.length} tracks)${note} ✓`);
     } catch (err) {
       toast(`Lyrics failed: ${err.message}`);
@@ -1747,10 +1770,32 @@
         if ((h.textContent || '').trim().toLowerCase().includes(needle)) return h;
       }
     }
+    // Apple Music does NOT always render the album title as an h1/h2/[role=heading]
+    // — on some layouts it's a styled <span>/<div>, so the heading search above
+    // finds nothing and the inline badges/buttons never place (while the panel,
+    // which doesn't need an anchor, still works). Fall back to the most SPECIFIC
+    // element (fewest descendants) in <main> whose own text IS the title, so the
+    // badges still land next to the visible title.
+    if (needle && main) {
+      const cands = [...main.querySelectorAll('span, div, a, p')].filter((e) => {
+        const t = (e.textContent || '').trim().toLowerCase();
+        return t.startsWith(needle) && t.length < needle.length + 80;
+      });
+      cands.sort((a, b) => a.querySelectorAll('*').length - b.querySelectorAll('*').length);
+      if (cands.length) return cands[0];
+    }
     // Otherwise the album title is the main <h1>; fall back to any non-empty heading.
     const h1 = (main || document).querySelector('h1');
     if (h1 && (h1.textContent || '').trim()) return h1;
     for (const h of all) if ((h.textContent || '').trim()) return h;
+    // Nothing matched — log what WAS available so an unanchorable layout is
+    // diagnosable (tag + a short text snippet only; no page content beyond titles).
+    console.warn(
+      `[ITAM] header UI: no title anchor for "${(name || '').slice(0, 40)}"; <main> headings: ` +
+        (scoped
+          .map((h) => h.tagName + ':' + (h.textContent || '').trim().slice(0, 24))
+          .join(' | ') || '(none)'),
+    );
     return null;
   }
 
