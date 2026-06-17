@@ -127,6 +127,18 @@ It only appears when you're **logged in to Apple Music** _and_ the release has l
 word lyrics also only exist for songs Apple has “Sing” data for — other songs still
 offer Line-by-Line and Static.
 
+**Q. What does “Find ISWCs” do?**
+Apple shows the **writers** of a song but not its **ISWC** (the International Standard
+Musical Work Code — the composition's counterpart to a recording's ISRC). **Find ISWCs**
+looks each track up from **MusicBrainz** (and, when MusicBrainz has none, **credits.fm**)
+by title + writer, and shows a table with each track's best **candidate ISWC**, a
+**confidence** (high/medium/low), the **source**, one-click copy, and a **“Seed MB ↗”**
+button that opens a **pre-filled MusicBrainz edit** for you to review and submit. It runs
+only when you click, sends only the public title/writer (no account tokens), and **never
+writes to MusicBrainz by itself** — you always confirm. Matching by title + writer isn't
+perfect, so **verify the writers** before seeding; credits.fm values are hints, not facts.
+You can turn each source off in the menu.
+
 **Q. It says it couldn't get the token.**
 Reload the page (the player must have initialised). If it persists, use the
 menu's "Clear cached Apple Music token". Apple occasionally moves the token —

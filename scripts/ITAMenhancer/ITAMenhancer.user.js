@@ -1,8 +1,8 @@
 // ==UserScript==
 // @name          ITAM Enhancer
 // @namespace     https://github.com/Skriptey/Userscripts
-// @version       1.5.0
-// @description   iTunes/Apple Music Enhancer — shows audio formats (album + per-track), barcodes (UPC) and per-track ISRCs with one-click copy and a MagicISRC link (resolved via a MusicBrainz barcode lookup), adds inline album-header buttons, a Harmony cross-service lookup, cover-art download (static + animated/motion artwork) and synced/word-by-word lyrics download — on Apple Music (music.apple.com) and Apple Music Classical (classical.music.apple.com), with a per-track Work column for classical releases.
+// @version       1.6.0
+// @description   iTunes/Apple Music Enhancer — shows audio formats (album + per-track), barcodes (UPC) and per-track ISRCs with one-click copy and a MagicISRC link (resolved via a MusicBrainz barcode lookup), adds inline album-header buttons, a Harmony cross-service lookup, cover-art download (static + animated/motion artwork), synced/word-by-word lyrics download, and per-track ISWC lookup (MusicBrainz + credits.fm) with MusicBrainz seeding — on Apple Music (music.apple.com) and Apple Music Classical (classical.music.apple.com), with a per-track Work column for classical releases.
 // @author        Skriptey
 // @license       GPL-3.0-or-later
 // @match         https://music.apple.com/*
@@ -25,6 +25,7 @@
 // @connect       mzstatic.com
 // @connect       itunes.apple.com
 // @connect       musicbrainz.org
+// @connect       api.credits.fm
 // @icon          https://music.apple.com/assets/favicon/favicon-180-f10a76334177ea08c0b3b35b0269fe16.png
 // @homepageURL   https://github.com/Skriptey/Userscripts/tree/main/scripts/ITAMenhancer
 // @supportURL    https://github.com/Skriptey/Userscripts/issues
@@ -117,6 +118,10 @@
 //         parsed from Apple's syllable-lyrics/lyrics TTML into word-LRC / line-LRC /
 //         text; an album saves as a ZIP of "<disc> - <track> - <title>" files. The
 //         button is hidden when nothing is downloadable.
+//       • "Find ISWCs" (explicit click): looks up each track's ISWC from MusicBrainz
+//         (+ a credits.fm gap-fill), shows ranked candidates with a confidence/source,
+//         and a deep-link that pre-seeds a MusicBrainz edit. Human-confirmed — nothing
+//         is written automatically (a planned MB-side companion enhances the seeding).
 //       • A details panel (formats, barcode, metadata, a track table with ISRCs
 //         and — for albums where a track's formats differ from the album-level
 //         set — a per-track "Formats" column, plus an optional "Work" column for
@@ -205,6 +210,9 @@
     harmonyLookup: true, // FEATURE: "Harmony ↗" header/panel button (album cross-service lookup)
     coverArt: true, // FEATURE: "Download cover art" header/panel button (static + animated)
     downloadLyrics: true, // FEATURE: "Download Lyrics" header/panel button (word-by-word / line / static; logged-in only)
+    iswcLookup: true, // FEATURE: "Find ISWCs" — per-track ISWC lookup + MusicBrainz seeding (on explicit click)
+    iswcSourceMb: true, // sub-option of iswcLookup: query MusicBrainz works (primary; gives the MB work id for seeding)
+    iswcSourceCreditsFm: true, // sub-option of iswcLookup: query credits.fm (gap-filler when MusicBrainz has no ISWC)
     motionRes: 'L', // animated cover-art resolution: 'L' (1080) | 'XL' (2160) | 'Max' (highest)
     locale: '', // optional Apple Music locale (e.g. "en-US"); '' = storefront default
   };
@@ -1068,6 +1076,306 @@
   }
 
   // -------------------------------------------------------------------------
+  //  Section 4c — ISWC lookup (MusicBrainz + credits.fm) → MusicBrainz seeding
+  // -------------------------------------------------------------------------
+  //
+  //  Apple exposes writers (composerName) but NO ISWC. On explicit click we look each
+  //  track's ISWC up from two free sources and present RANKED CANDIDATES the user
+  //  confirms, plus a deep-link that pre-seeds a MusicBrainz edit (the planned Phase-2
+  //  MB-side companion enhances the seeding). Nothing is ever written automatically.
+  //    • MusicBrainz — GET /ws/2/work?query=work:"<title>" AND artist:"<writer>"&fmt=json
+  //      → works with `score` (0–100), `id` (the MB work MBID, used for seeding) and an
+  //      `iswcs` array (present only when MB already knows one). @connect musicbrainz.org
+  //      + descriptive UA, ≤1 req/sec (so an album is looked up sequentially).
+  //    • credits.fm — GET api.credits.fm/v1/search?q=<title> → songs.items[{iswc,title}]
+  //      (CORS-open; aggregates CISAC/MLC/MB). A gap-filler when MB has no ISWC; the index
+  //      is noisy, so we title-match. credits.fm/MLC/CISAC ISWCs are HINTS to verify, not
+  //      facts (CC-BY) — never machine-imported.
+  //  Confidence = source agreement + MB score + a writer/title match. Title-only matching
+  //  is unreliable, so a human always confirms before seeding. (The lookup endpoints are
+  //  verifiable; the overlay UI needs an in-browser check when editing.)
+
+  const CREDITSFM_BASE = 'https://api.credits.fm/v1';
+
+  /** Normalise an ISWC for display: "T-DDD.DDD.DDD-D" (or '' if it isn't one). */
+  function normIswc(s) {
+    const m = String(s || '')
+      .toUpperCase()
+      .replace(/[^0-9T]/g, '')
+      .match(/^T?(\d{10})$/);
+    if (!m) return '';
+    const d = m[1];
+    return `T-${d.slice(0, 3)}.${d.slice(3, 6)}.${d.slice(6, 9)}-${d.slice(9)}`;
+  }
+  /** Digits-only ISWC key for dedupe/compare. */
+  const iswcKey = (s) =>
+    String(s || '')
+      .toUpperCase()
+      .replace(/[^0-9]/g, '');
+
+  /** Title reduced for matching: drop (feat. …)/[Remastered]/" - 2013 Mix", lower-case. */
+  function normTitle(s) {
+    return String(s || '')
+      .toLowerCase()
+      .replace(/\([^)]*\)|\[[^\]]*\]/g, ' ')
+      .replace(/\s*-\s*.*$/, ' ')
+      .replace(/[^a-z0-9]+/g, ' ')
+      .trim();
+  }
+
+  /** Surnames from a free-text composer credit ("A B, C D & E F" → ["B","D","F"]). */
+  function writerSurnames(composer) {
+    return String(composer || '')
+      .split(/,|&|\/| and /i)
+      .map((n) => n.trim().split(/\s+/).pop())
+      .filter((n) => n && n.length > 1);
+  }
+
+  /** Lucene-escape a value for a MusicBrainz query. */
+  function mbEscape(s) {
+    return String(s || '').replace(/[+\-&|!(){}[\]^"~*?:\\/]/g, '\\$&');
+  }
+
+  /** Search MusicBrainz works by title (+ optional writer surname). Resolves to
+   *  candidates [{ iswc, iswcKey, mbid, score, title }] (iswc '' when MB has none).
+   *  Never rejects — resolves [] on any error (best-effort lookup). */
+  function mbWorkSearch(title, surname) {
+    let q = `work:"${mbEscape(title)}"`;
+    if (surname) q += ` AND artist:"${mbEscape(surname)}"`;
+    const url = `${MUSICBRAINZ_BASE}/work?query=${encodeURIComponent(q)}&fmt=json&limit=5`;
+    return new Promise((resolve) => {
+      GM_xmlhttpRequest({
+        method: 'GET',
+        url,
+        headers: { 'User-Agent': MB_USER_AGENT, Accept: 'application/json' },
+        onload: (res) => {
+          let data;
+          try {
+            data = JSON.parse(res.responseText);
+          } catch {
+            return resolve([]);
+          }
+          const works = Array.isArray(data.works) ? data.works : [];
+          resolve(
+            works.map((w) => {
+              const raw = (Array.isArray(w.iswcs) && w.iswcs[0]) || '';
+              return {
+                iswc: normIswc(raw),
+                iswcKey: iswcKey(raw),
+                mbid: w.id || '',
+                score: +w.score || 0,
+                title: w.title || '',
+              };
+            }),
+          );
+        },
+        onerror: () => resolve([]),
+        ontimeout: () => resolve([]),
+      });
+    });
+  }
+
+  /** Search credits.fm for ISWC candidates by title. Resolves to [{ iswc, iswcKey, title }].
+   *  (q is lower-cased to avoid the API's case-redirect.) */
+  function creditsFmSearch(title) {
+    const url = `${CREDITSFM_BASE}/search?q=${encodeURIComponent(String(title).toLowerCase())}`;
+    return new Promise((resolve) => {
+      GM_xmlhttpRequest({
+        method: 'GET',
+        url,
+        headers: { Accept: 'application/json' },
+        onload: (res) => {
+          let data;
+          try {
+            data = JSON.parse(res.responseText);
+          } catch {
+            return resolve([]);
+          }
+          const items = (data.songs && data.songs.items) || [];
+          resolve(
+            items
+              .filter((it) => it.iswc)
+              .map((it) => ({
+                iswc: normIswc(it.iswc),
+                iswcKey: iswcKey(it.iswc),
+                title: it.title || '',
+              })),
+          );
+        },
+        onerror: () => resolve([]),
+        ontimeout: () => resolve([]),
+      });
+    });
+  }
+
+  /** Look one track's ISWC up across the enabled sources. Returns
+   *  { title, iswc, mbid, sources:[…], confidence:'high'|'medium'|'low'|'none' }. */
+  async function lookupTrackIswc(track) {
+    const title = track.name || '';
+    const surnames = writerSurnames(track.composer);
+    const nt = normTitle(title);
+
+    const mb = settings.iswcSourceMb ? await mbWorkSearch(title, surnames[0]) : [];
+    const mbBest =
+      mb.filter((c) => c.iswcKey).sort((a, b) => b.score - a.score)[0] ||
+      mb.slice().sort((a, b) => b.score - a.score)[0] ||
+      null;
+
+    // Only spend a credits.fm call when MusicBrainz didn't already supply an ISWC.
+    let cf = [];
+    if (settings.iswcSourceCreditsFm && (!mbBest || !mbBest.iswcKey)) {
+      cf = (await creditsFmSearch(title)).filter((c) => {
+        const ct = normTitle(c.title);
+        return ct === nt || ct.includes(nt) || nt.includes(ct);
+      });
+    }
+
+    // Merge candidates by ISWC key (source agreement is the strongest signal).
+    const byKey = new Map();
+    const add = (iswc, key, src, score) => {
+      if (!key) return;
+      const e = byKey.get(key) || { iswc, sources: new Set(), score: 0 };
+      e.sources.add(src);
+      e.score = Math.max(e.score, score || 0);
+      byKey.set(key, e);
+    };
+    mb.forEach((c) => add(c.iswc, c.iswcKey, 'MusicBrainz', c.score));
+    cf.forEach((c) => add(c.iswc, c.iswcKey, 'credits.fm', 70));
+
+    const best = [...byKey.values()].sort(
+      (a, b) => b.sources.size - a.sources.size || b.score - a.score,
+    )[0];
+
+    let confidence = 'none';
+    if (best) {
+      const corroborated = best.sources.size >= 2;
+      const strongMb = best.sources.has('MusicBrainz') && best.score >= 90;
+      if (corroborated || (strongMb && surnames.length)) confidence = 'high';
+      else if (best.score >= 80 || best.sources.has('MusicBrainz')) confidence = 'medium';
+      else confidence = 'low';
+    }
+    return {
+      title,
+      iswc: best ? best.iswc : '',
+      mbid: mbBest ? mbBest.mbid : '',
+      sources: best ? [...best.sources] : [],
+      confidence,
+    };
+  }
+
+  /** Deep-link that pre-seeds a MusicBrainz edit for a track's ISWC: an existing work →
+   *  its edit form with the ISWC seeded; otherwise the Add-Work form seeded with title +
+   *  ISWC. MusicBrainz seeds form inputs from query params named like the field. */
+  function mbSeedUrl(rec) {
+    const p = new URLSearchParams();
+    if (rec.iswc) p.set('edit-work.iswcs.0', rec.iswc);
+    if (rec.mbid) return `https://musicbrainz.org/work/${rec.mbid}/edit?${p}`;
+    p.set('edit-work.name', rec.title || '');
+    return `https://musicbrainz.org/work/create?${p}`;
+  }
+
+  /** Open the ISWC results overlay and look each track up on demand. Sequential
+   *  because MusicBrainz rate-limits to ~1 req/sec; the table fills in as it goes. */
+  async function findIswcs(model) {
+    const tracks = model.tracks.filter((t) => t.name);
+    if (!tracks.length) return toast('No tracks to look up');
+    document.querySelector('.itam-overlay')?.remove();
+    const panel = el('div', { class: 'itam-panel' });
+    const overlay = el('div', { class: 'itam-overlay' }, panel);
+    const close = () => overlay.remove();
+    overlay.addEventListener('click', (e) => {
+      if (e.target === overlay) close();
+    });
+    panel.append(el('button', { class: 'itam-close', text: '×', onclick: close, title: 'Close' }));
+    panel.append(el('h2', { text: 'ISWC lookup' }));
+    panel.append(el('h3', { text: `${model.artist || ''} — ${model.name || ''}` }));
+    const count = el('span', { text: `0/${tracks.length}` });
+    const status = el('div', { class: 'itam-row' }, el('b', { text: 'Looking up… ' }), count);
+    panel.append(status);
+    const tbody = el('tbody');
+    const head = el('tr');
+    ['#', 'Title', 'ISWC', 'Confidence', 'Source', ''].forEach((h) =>
+      head.append(el('th', { text: h })),
+    );
+    panel.append(el('table', { class: 'itam-table' }, el('thead', {}, head), tbody));
+    document.body.append(overlay);
+
+    const found = [];
+    for (let i = 0; i < tracks.length; i++) {
+      const t = tracks[i];
+      const rec = await lookupTrackIswc(t); // sequential: MusicBrainz is ~1 req/sec
+      if (rec.iswc) found.push(rec.iswc);
+      const tr = el('tr');
+      tr.append(el('td', { text: t.track ? `${t.disc}.${t.track}` : String(i + 1) }));
+      tr.append(el('td', { text: t.name }));
+      tr.append(
+        el('td', {
+          class: 'itam-mono itam-isrc',
+          text: rec.iswc || '—',
+          title: rec.iswc ? 'Click to copy' : '',
+          onclick: () => rec.iswc && copy(rec.iswc, 'ISWC copied'),
+        }),
+      );
+      tr.append(el('td', { text: rec.confidence === 'none' ? '—' : rec.confidence }));
+      tr.append(el('td', { text: rec.sources.join(', ') || '—' }));
+      const seedTd = el('td');
+      if (rec.iswc || rec.mbid) {
+        const url = mbSeedUrl(rec);
+        const a = el('a', {
+          class: 'itam-btn',
+          text: 'Seed MB ↗',
+          href: url,
+          target: '_blank',
+          rel: 'noopener',
+          title: rec.mbid
+            ? 'Seed the ISWC onto the existing MusicBrainz work'
+            : 'Seed a new MusicBrainz work',
+        });
+        a.addEventListener('click', (e) => {
+          e.preventDefault();
+          window.open(url, '_blank', 'noopener');
+        });
+        seedTd.append(a);
+      }
+      tr.append(seedTd);
+      tbody.append(tr);
+      count.textContent = `${i + 1}/${tracks.length}`;
+    }
+    status.firstChild.textContent = 'Done — ';
+    if (found.length) {
+      panel.append(
+        el(
+          'div',
+          { class: 'itam-actions' },
+          el('button', {
+            class: 'itam-btn',
+            text: `Copy all ISWCs (${found.length})`,
+            onclick: () => copy(found.join('\n'), `${found.length} ISWCs copied`),
+          }),
+        ),
+      );
+    }
+    panel.append(
+      el('div', {
+        class: 'itam-foot',
+        text: 'Candidates from MusicBrainz + credits.fm — confirm the writers match before seeding. credits.fm data is CC-BY; treat ISWCs as hints to verify, not facts to import.',
+      }),
+    );
+  }
+
+  /** "Find ISWCs" button. Returns null when the feature is off or there's nothing
+   *  to look up. */
+  function iswcControl(model, btnClass) {
+    if (!settings.iswcLookup || !model.tracks.some((t) => t.name)) return null;
+    return el('button', {
+      class: btnClass,
+      text: 'Find ISWCs',
+      title: "Look up each track's ISWC (MusicBrainz + credits.fm) and seed MusicBrainz",
+      onclick: () => findIswcs(model),
+    });
+  }
+
+  // -------------------------------------------------------------------------
   //  Section 5 — page detection
   // -------------------------------------------------------------------------
 
@@ -1257,7 +1565,14 @@
     const isAlbum = page && page.type === 'album';
     const wantBarcode = settings.showBarcodeIsrc;
     const wantHarmony = settings.harmonyLookup && isAlbum;
-    if (!wantBarcode && !settings.coverArt && !wantHarmony && !settings.downloadLyrics) return;
+    if (
+      !wantBarcode &&
+      !settings.coverArt &&
+      !wantHarmony &&
+      !settings.downloadLyrics &&
+      !settings.iswcLookup
+    )
+      return;
     if (document.querySelector('.itam-inline-actions')) return; // already shown
     const anchor = findTitleAnchor(model.name);
     if (!anchor) return;
@@ -1279,6 +1594,10 @@
     }
     if (settings.downloadLyrics) {
       const ctrl = lyricsControl(model, 'itam-chip'); // null unless logged in + lyrics exist
+      if (ctrl) row.append(ctrl);
+    }
+    if (settings.iswcLookup) {
+      const ctrl = iswcControl(model, 'itam-chip');
       if (ctrl) row.append(ctrl);
     }
     if (wantHarmony) {
@@ -1392,6 +1711,10 @@
     }
     if (settings.downloadLyrics) {
       const ctrl = lyricsControl(model, 'itam-btn'); // null unless logged in + lyrics exist
+      if (ctrl) actions.append(ctrl);
+    }
+    if (settings.iswcLookup) {
+      const ctrl = iswcControl(model, 'itam-btn');
       if (ctrl) actions.append(ctrl);
     }
     if (settings.harmonyLookup && model.kind === 'album') {
@@ -1586,6 +1909,19 @@
         'downloadLyrics',
         `Download Lyrics button: ${on(settings.downloadLyrics)}`,
         () => toggleSetting('downloadLyrics', 'Download Lyrics button'),
+      ),
+      addMenuCommand('iswcLookup', `Find ISWCs button: ${on(settings.iswcLookup)}`, () =>
+        toggleSetting('iswcLookup', 'Find ISWCs button'),
+      ),
+      addMenuCommand(
+        'iswcSourceMb',
+        `ISWC source · MusicBrainz: ${on(settings.iswcSourceMb)}`,
+        () => toggleSetting('iswcSourceMb', 'ISWC source MusicBrainz', 'Find ISWCs'),
+      ),
+      addMenuCommand(
+        'iswcSourceCreditsFm',
+        `ISWC source · credits.fm: ${on(settings.iswcSourceCreditsFm)}`,
+        () => toggleSetting('iswcSourceCreditsFm', 'ISWC source credits.fm', 'Find ISWCs'),
       ),
       // Prompt items: the label now refreshes live once you choose, so the new value
       // shows without reopening the menu (this is what used to "look dead").
