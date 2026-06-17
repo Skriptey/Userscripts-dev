@@ -111,6 +111,22 @@ resolution** menu item — **L** (1080) / **XL** (2160) / **Max** (highest); not
 XL and Max are **very large** (hundreds of MB), so at those sizes the animated
 files download separately instead of zipping.
 
+**Q. Can I download lyrics?**
+Yes — when you're **logged in to Apple Music**, the **Download Lyrics** button (in the
+header and the panel) offers whatever the release actually has: **Word-by-Word** (Apple
+Music “Sing”), **Line-by-Line** (time-synced), and **Static** (plain text). Word and
+line save as `.lrc` (word-by-word as enhanced “A2” LRC), static as `.txt`. An album
+bundles every track into a ZIP with files named `<disc> - <track> - <title>.<ext>`; a
+single song saves one file. If you're not logged in, or the release has no lyrics, the
+button isn't shown. Lyrics need your **logged-in subscription** (Apple gates them behind
+your account) and are licensed content, so the export is for **personal use** only.
+
+**Q. The Download Lyrics button isn't showing.**
+It only appears when you're **logged in to Apple Music** _and_ the release has lyrics
+(it's deliberately hidden otherwise). Make sure you're signed in, then reload. Word-by-
+word lyrics also only exist for songs Apple has “Sing” data for — other songs still
+offer Line-by-Line and Static.
+
 **Q. It says it couldn't get the token.**
 Reload the page (the player must have initialised). If it persists, use the
 menu's "Clear cached Apple Music token". Apple occasionally moves the token —
