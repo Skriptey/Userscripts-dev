@@ -1,7 +1,7 @@
 // ==UserScript==
 // @name          ITAM Enhancer
 // @namespace     https://github.com/Skriptey/Userscripts
-// @version       1.6.0
+// @version       1.6.1
 // @description   iTunes/Apple Music Enhancer — shows audio formats (album + per-track), barcodes (UPC) and per-track ISRCs with one-click copy and a MagicISRC link (resolved via a MusicBrainz barcode lookup), adds inline album-header buttons, a Harmony cross-service lookup, cover-art download (static + animated/motion artwork), synced/word-by-word lyrics download, and per-track ISWC lookup (MusicBrainz + credits.fm) with MusicBrainz seeding — on Apple Music (music.apple.com) and Apple Music Classical (classical.music.apple.com), with a per-track Work column for classical releases.
 // @author        Skriptey
 // @license       GPL-3.0-or-later
@@ -1256,6 +1256,7 @@
     }
     return {
       title,
+      writers: track.composer || '', // free-text writer credit, passed to the MB seeder
       iswc: best ? best.iswc : '',
       mbid: mbBest ? mbBest.mbid : '',
       sources: best ? [...best.sources] : [],
@@ -1269,6 +1270,12 @@
   function mbSeedUrl(rec) {
     const p = new URLSearchParams();
     if (rec.iswc) p.set('edit-work.iswcs.0', rec.iswc);
+    // ITAM markers — read by the optional MB-side companion (MB ISWC Seeder) to surface
+    // the ISWC + writers on the edit page; MusicBrainz ignores unknown query params.
+    p.set('itam', '1');
+    if (rec.iswc) p.set('itam-iswc', rec.iswc);
+    if (rec.title) p.set('itam-title', rec.title);
+    if (rec.writers) p.set('itam-writers', rec.writers);
     if (rec.mbid) return `https://musicbrainz.org/work/${rec.mbid}/edit?${p}`;
     p.set('edit-work.name', rec.title || '');
     return `https://musicbrainz.org/work/create?${p}`;
