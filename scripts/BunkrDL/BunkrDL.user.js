@@ -1703,34 +1703,56 @@
     });
   }
 
-  /** The grid container — the element that directly holds the most album cards
-   *  (robust against stray Bunkr links elsewhere on the page). */
+  /** Ancestor chain of an element, self first. */
+  function ancestorsOf(el) {
+    const out = [];
+    for (let n = el; n; n = n.parentElement) out.push(n);
+    return out;
+  }
+
+  /** Lowest common ancestor of a set of nodes = their grid container. Works
+   *  whether the cards are DIRECT grid children or each wrapped in its own tile
+   *  (the previous "parent with most cards" heuristic broke on wrapped cards). */
+  function lcaOf(nodes) {
+    if (!nodes.length) return null;
+    if (nodes.length === 1) return nodes[0].parentElement;
+    const first = new Set(ancestorsOf(nodes[0]));
+    for (const n of ancestorsOf(nodes[nodes.length - 1])) if (first.has(n)) return n;
+    return nodes[0].parentElement;
+  }
+
+  /** The grid container holding the album cards. */
   function listingGrid() {
-    const counts = new Map();
-    for (const c of listingCards()) {
-      const p = c.parentElement;
-      if (p) counts.set(p, (counts.get(p) || 0) + 1);
-    }
-    let best = null;
-    let n = 0;
-    for (const [p, k] of counts) {
-      if (k > n) {
-        best = p;
-        n = k;
-      }
-    }
-    return best;
+    return lcaOf(listingCards());
   }
 
-  /** A card's display name (its heading), lower-cased, for name sorting. */
-  function cardName(card) {
-    const el = card.querySelector('h3, h2, p.text-subs span, .truncate');
-    return ((el && el.textContent) || card.textContent || '').trim().toLowerCase();
+  /** The "tile": the grid's DIRECT child that contains this card — the card
+   *  itself when cards are direct grid children, else its wrapper. Sorting and
+   *  infinite-scroll appends operate on tiles so wrapped layouts work too. */
+  function cardTile(card, grid) {
+    let n = card;
+    while (n && n.parentElement && n.parentElement !== grid) n = n.parentElement;
+    return n || card;
   }
 
-  /** A card's file count — the largest integer in its text — for count sorting. */
-  function cardCount(card) {
-    const nums = (card.textContent || '').match(/\d+/g);
+  /** A tile's text with BunkrDL-injected nodes removed, so a hover preview's or
+   *  button's text can't pollute the name/count sort keys. */
+  function tileText(tile) {
+    const clone = tile.cloneNode(true);
+    for (const n of clone.querySelectorAll('.bdl-preview, .bdl-card-btn, .bdl-open-wrap'))
+      n.remove();
+    return clone.textContent || '';
+  }
+
+  /** A tile's display name (its heading), lower-cased, for name sorting. */
+  function cardName(tile) {
+    const el = tile.querySelector('h3, h2, p.text-subs span, .truncate');
+    return ((el && el.textContent) || tileText(tile)).trim().toLowerCase();
+  }
+
+  /** A tile's file count — the largest integer in its (cleaned) text. */
+  function cardCount(tile) {
+    const nums = tileText(tile).match(/\d+/g);
     return nums ? Math.max(...nums.map(Number)) : 0;
   }
 
@@ -1770,7 +1792,8 @@
     grid.parentElement.insertBefore(wrap, grid);
   }
 
-  /** Reorder the grid's cards by the chosen method (in place). */
+  /** Reorder the grid's tiles by the chosen method (in place). "Default" restores
+   *  the captured original order (kept up to date as infinite scroll appends). */
   function sortListing(method) {
     const grid = listingGrid();
     if (!grid) return;
@@ -1778,32 +1801,71 @@
       if (listingOriginalOrder) for (const el of listingOriginalOrder) grid.appendChild(el);
       return;
     }
-    const cards = listingCards().filter((c) => c.parentElement === grid);
-    cards.sort((a, b) =>
-      method === 'name' ? cardName(a).localeCompare(cardName(b)) : cardCount(b) - cardCount(a),
+    const tiles = [...new Set(listingCards().map((c) => cardTile(c, grid)))].filter(
+      (t) => t.parentElement === grid,
     );
-    for (const c of cards) grid.appendChild(c);
+    // Compute each key once (cardCount clones the tile), then sort.
+    const keyed = tiles.map((t) => ({ t, name: cardName(t), count: cardCount(t) }));
+    keyed.sort((a, b) =>
+      method === 'name'
+        ? a.name.localeCompare(b.name, undefined, { numeric: true, sensitivity: 'base' })
+        : b.count - a.count,
+    );
+    for (const k of keyed) grid.appendChild(k.t);
   }
 
   // ----- infinite scroll -----------------------------------------------------
   let scrollState = null; // { nextPage, loading, done } once armed
 
-  /** Auto-load the next listing page as the user nears the bottom. */
+  /** Auto-load the next listing page when a sentinel below the grid scrolls into
+   *  view. An IntersectionObserver avoids body-height math (which misfires on
+   *  scroll-container / positioned layouts and could auto-load every page). */
   function setupInfiniteScroll() {
     if (!settings.autoloadScroll || !isListingPage() || scrollState) return;
-    if (!listingGrid()) return;
+    const grid = listingGrid();
+    if (!grid || !grid.parentElement) return;
     const cur = Number(new URL(location.href).searchParams.get('page')) || 1;
-    scrollState = { nextPage: cur + 1, loading: false, done: false };
-    window.addEventListener('scroll', onListingScroll, { passive: true });
+    scrollState = { nextPage: cur + 1, loading: false, done: false, io: null };
+    const sentinel = h('div', { id: 'bdl-scroll-sentinel', style: 'height:1px;width:100%;' });
+    grid.parentElement.insertBefore(sentinel, grid.nextSibling);
+    const io = new IntersectionObserver(
+      (entries) => {
+        if (
+          scrollState &&
+          !scrollState.loading &&
+          !scrollState.done &&
+          entries.some((e) => e.isIntersecting)
+        ) {
+          loadNextListingPage();
+        }
+      },
+      { rootMargin: '600px' },
+    );
+    io.observe(sentinel);
+    scrollState.io = io;
   }
 
-  function onListingScroll() {
-    if (!scrollState || scrollState.loading || scrollState.done) return;
-    if (window.innerHeight + window.scrollY < document.body.offsetHeight - 600) return;
-    loadNextListingPage();
+  /** Stop infinite scroll (no more pages, or an error). */
+  function endInfiniteScroll() {
+    if (!scrollState) return;
+    scrollState.done = true;
+    if (scrollState.io) scrollState.io.disconnect();
   }
 
-  /** Fetch the next page, append its album cards, and re-decorate them. */
+  /** Strip inline event-handler attributes + javascript: hrefs from a subtree
+   *  imported from fetched HTML — defence in depth, since this is the one place
+   *  the script puts a listing site's own markup into the live DOM. */
+  function stripUnsafe(root) {
+    for (const el of [root, ...root.querySelectorAll('*')]) {
+      for (const attr of [...el.attributes]) {
+        if (/^on/i.test(attr.name)) el.removeAttribute(attr.name);
+      }
+      const href = el.getAttribute('href');
+      if (href && /^\s*javascript:/i.test(href)) el.removeAttribute('href');
+    }
+  }
+
+  /** Fetch the next page, append its album TILES, and re-decorate them. */
   async function loadNextListingPage() {
     const grid = listingGrid();
     if (!grid) return;
@@ -1814,7 +1876,7 @@
       const res = await gmRequest({ method: 'GET', url: url.href });
       if (res.status < 200 || res.status >= 300) throw new Error(`HTTP ${res.status}`);
       const doc = new DOMParser().parseFromString(res.responseText, 'text/html');
-      const fresh = [...doc.querySelectorAll('a[href*="/a/"]')].filter((a) => {
+      const freshCards = [...doc.querySelectorAll('a[href*="/a/"]')].filter((a) => {
         try {
           const u = new URL(a.getAttribute('href'), url.href);
           return BUNKR_HOST_RE.test(u.hostname) && BUNKR_ALBUM_RE.test(u.pathname);
@@ -1822,12 +1884,17 @@
           return false;
         }
       });
-      if (!fresh.length) {
-        scrollState.done = true;
-        window.removeEventListener('scroll', onListingScroll);
-        return;
+      if (!freshCards.length) return endInfiniteScroll();
+      // Import each card's TILE (not the bare <a>) so wrapped-card grids append
+      // correctly; sanitise the fetched markup; keep the default-order list current.
+      const freshGrid = lcaOf(freshCards);
+      const tiles = [...new Set(freshCards.map((c) => cardTile(c, freshGrid)))];
+      for (const tile of tiles) {
+        const imported = document.importNode(tile, true);
+        stripUnsafe(imported);
+        grid.appendChild(imported);
+        if (listingOriginalOrder) listingOriginalOrder.push(imported);
       }
-      for (const card of fresh) grid.appendChild(document.importNode(card, true));
       scrollState.nextPage++;
       // Re-decorate the newly appended cards.
       setupBalbumsCards();
@@ -1836,8 +1903,7 @@
       if (sel && sel.value !== 'default') sortListing(sel.value);
     } catch (err) {
       console.error('[BunkrDL] infinite scroll failed:', err);
-      scrollState.done = true;
-      window.removeEventListener('scroll', onListingScroll);
+      endInfiniteScroll();
     } finally {
       if (scrollState) scrollState.loading = false;
     }
@@ -1861,7 +1927,10 @@
       card.appendChild(strip);
       let timer = null;
       card.addEventListener('mouseenter', () => {
-        timer = setTimeout(() => showCardPreview(card, strip), 220);
+        clearTimeout(timer); // avoid stacking timers on rapid re-entry
+        timer = setTimeout(() => {
+          if (card.matches(':hover')) showCardPreview(card, strip);
+        }, 220);
       });
       card.addEventListener('mouseleave', () => {
         clearTimeout(timer);
@@ -1889,8 +1958,10 @@
       strip.style.display = 'flex';
     };
     try {
+      // Derive the file origin from the card's own (already validated) href, not
+      // album.base — robust even if the manifest base didn't parse.
+      const origin = new URL(albumUrl).origin;
       const album = await fetchAlbum(albumUrl, false);
-      const origin = new URL(album.base).origin;
       const items = album.items
         .filter((it) => it.thumbnail)
         .slice(0, Math.max(1, Number(settings.previewMax) || 12));
