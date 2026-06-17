@@ -1,5 +1,5 @@
 // ==UserScript==
-// @name         MetaDL — Instagram / Facebook / Threads downloader
+// @name         MetaIncDL — Instagram / Facebook / Threads downloader
 // @namespace    https://github.com/Skriptey/Userscripts
 // @version      1.0.0
 // @description  Download your own / authorised photos, videos, stories, reels & highlights from Instagram, Facebook and Threads in original quality (never webp), optionally zipped.
@@ -27,16 +27,16 @@
 // @connect      threads.com
 // @connect      threads.net
 // @require      https://cdnjs.cloudflare.com/ajax/libs/jszip/3.10.1/jszip.min.js
-// @homepageURL  https://github.com/Skriptey/Userscripts/tree/main/scripts/metadl
+// @homepageURL  https://github.com/Skriptey/Userscripts/tree/main/scripts/metaincdl
 // @supportURL   https://github.com/Skriptey/Userscripts/issues
-// @downloadURL  https://skriptey.github.io/Userscripts/metadl/metadl.user.js
-// @updateURL    https://skriptey.github.io/Userscripts/metadl/metadl.user.js
+// @downloadURL  https://skriptey.github.io/Userscripts/metaincdl/metaincdl.user.js
+// @updateURL    https://skriptey.github.io/Userscripts/metaincdl/metaincdl.user.js
 // ==/UserScript==
 
 /* global JSZip */
 
 // =============================================================================
-//  MetaDL — what it is and how it works
+//  MetaIncDL — what it is and how it works
 // -----------------------------------------------------------------------------
 //  A bulk downloader for the Meta family (Instagram, Facebook, Threads). On a
 //  profile it adds a "⬇ Download ▾" dropdown (Timeline Photos / Videos /
@@ -46,22 +46,22 @@
 //  Output is optionally bundled into size-capped ZIPs (the BunkrDL model).
 //
 //  ⚠️ USE RESPONSIBLY. Download only your own content, or content you are
-//  authorised to keep. MetaDL runs ON YOUR REAL, LOGGED-IN ACCOUNT and only
+//  authorised to keep. MetaIncDL runs ON YOUR REAL, LOGGED-IN ACCOUNT and only
 //  ever reads what your session can already see — it bypasses no access
 //  control. Aggressive bulk grabbing can trip Meta's anti-automation and put a
 //  checkpoint/challenge on your account, so the defaults are deliberately
-//  conservative and MetaDL HARD-STOPS the moment it sees a checkpoint.
+//  conservative and MetaIncDL HARD-STOPS the moment it sees a checkpoint.
 //
 //  HOW IT GETS DATA — capture & replay (no minted auth, no scraping the DOM).
 //  All three sites are the same Meta/Relay GraphQL substrate. At
-//  @run-at document-start (before the app boots) MetaDL installs PASSIVE hooks
+//  @run-at document-start (before the app boots) MetaIncDL installs PASSIVE hooks
 //  on the page's own window.fetch + XMLHttpRequest: it READS (never mutates,
 //  always calls through) the auth the page already sends — X-IG-App-ID,
 //  X-CSRFToken, X-IG-WWW-Claim, X-ASBD-ID, fb_dtsg, lsd — and the rotating
-//  GraphQL doc_id ↔ friendly-name map. MetaDL then replays the page's OWN
+//  GraphQL doc_id ↔ friendly-name map. MetaIncDL then replays the page's OWN
 //  internal endpoints, same-origin with credentials, to enumerate and resolve
 //  media. Nothing is hardcoded that rotates; if a needed query hasn't fired
-//  yet on a cold route, MetaDL asks you to interact with the page to "arm" it.
+//  yet on a cold route, MetaIncDL asks you to interact with the page to "arm" it.
 //
 //  WHY THE PERMISSIONS — unsafeWindow is required to wrap the PAGE's fetch/XHR
 //  (a sandbox-only patch silently never fires, especially on Firefox, where we
@@ -69,14 +69,14 @@
 //  the @connect hosts fetch media bytes from the Meta CDNs cross-origin. The
 //  JSZip @require (pinned 3.10.1) builds the optional ZIPs.
 //
-//  IMAGES NEVER WEBP — MetaDL prefers the native variant URL-side (it reads the
+//  IMAGES NEVER WEBP — MetaIncDL prefers the native variant URL-side (it reads the
 //  native jpg/png candidate from the API JSON, and rewrites the CDN `stp`
 //  dst-webp→dst-jpg token), sniffs the magic bytes after download, and only if
 //  the bytes are still webp AND no native variant is reachable does it transcode
 //  in-tab (createImageBitmap → OffscreenCanvas → PNG by default), carrying any
 //  EXIF/XMP metadata across. A "keep original .webp" mode is available too.
 //
-//  CONFIGURATION — open your userscript manager's menu for MetaDL: every feature
+//  CONFIGURATION — open your userscript manager's menu for MetaIncDL: every feature
 //  (each download type, the overlay icon, the FYP grab, ZIP bundling, the
 //  authorisation gate, throttling, the webp policy …) is an independent toggle,
 //  persisted via GM storage, with labels that refresh on reopen.
@@ -91,8 +91,8 @@
 
   // Guard against double-injection (some managers inject twice on SPA boots).
   const PAGE = (typeof unsafeWindow !== 'undefined' && unsafeWindow) || window;
-  if (PAGE.__metaDLLoaded) return;
-  PAGE.__metaDLLoaded = true;
+  if (PAGE.__metaIncDLLoaded) return;
+  PAGE.__metaIncDLLoaded = true;
 
   // ---------------------------------------------------------------------------
   //  Section 1 — platform detection + settings
@@ -965,7 +965,7 @@
       const FRIENDLY = 'BarcelonaProfileThreadsTabQuery';
       if (!armedFor(FRIENDLY)) {
         throw new Error(
-          'Open/scroll the Threads profile once so MetaDL can capture its query, then retry.',
+          'Open/scroll the Threads profile once so MetaIncDL can capture its query, then retry.',
         );
       }
       let after = '';
@@ -1001,7 +1001,7 @@
       /* Threads has no separate reels surface */
     },
     async single() {
-      throw new Error('Open the Threads post once to arm MetaDL, then use the overlay icon.');
+      throw new Error('Open the Threads post once to arm MetaIncDL, then use the overlay icon.');
     },
   };
 
@@ -1023,7 +1023,7 @@
       );
       if (!candidates.length) {
         throw new Error(
-          'Open the Facebook Photos/Videos tab once so MetaDL can capture its query, then retry.',
+          'Open the Facebook Photos/Videos tab once so MetaIncDL can capture its query, then retry.',
         );
       }
       const FRIENDLY = candidates[0];
@@ -1091,7 +1091,7 @@
       /* covered by the media grid */
     },
     async single() {
-      throw new Error('Open the Facebook post once to arm MetaDL, then use the overlay icon.');
+      throw new Error('Open the Facebook post once to arm MetaIncDL, then use the overlay icon.');
     },
   };
 
@@ -1179,11 +1179,11 @@
   /** Run a download job over a list of normalized items. */
   async function runJob(items, jobName) {
     if (jobRunning) {
-      notify('MetaDL', 'A download is already in progress.');
+      notify('MetaIncDL', 'A download is already in progress.');
       return;
     }
     if (!items.length) {
-      notify('MetaDL', 'Nothing to download.');
+      notify('MetaIncDL', 'Nothing to download.');
       return;
     }
     jobRunning = true;
@@ -1381,7 +1381,7 @@
       ? `Cancelled — ${done}/${items.length}${failures ? `, ${failures} failed` : ''}.`
       : `Done — ${done}/${items.length}${failures ? `, ${failures} failed` : ''}.`;
     ui.finish(summary);
-    notify('MetaDL', summary);
+    notify('MetaIncDL', summary);
     jobRunning = false;
   }
 
@@ -1441,15 +1441,15 @@
 
   function createProgressUI() {
     const root = document.createElement('div');
-    root.className = 'mdl-panel';
-    const title = el('div', 'mdl-title', 'MetaDL');
-    const current = el('div', 'mdl-current', '');
-    const barWrap = el('div', 'mdl-barwrap');
-    const bar = el('div', 'mdl-bar');
+    root.className = 'midl-panel';
+    const title = el('div', 'midl-title', 'MetaIncDL');
+    const current = el('div', 'midl-current', '');
+    const barWrap = el('div', 'midl-barwrap');
+    const bar = el('div', 'midl-bar');
     barWrap.appendChild(bar);
-    const overall = el('div', 'mdl-overall', '');
-    const logBox = el('div', 'mdl-log');
-    const cancelBtn = el('button', 'mdl-cancel', 'Cancel');
+    const overall = el('div', 'midl-overall', '');
+    const logBox = el('div', 'midl-log');
+    const cancelBtn = el('button', 'midl-cancel', 'Cancel');
     root.append(title, current, barWrap, overall, logBox, cancelBtn);
     (document.body || document.documentElement).appendChild(root);
 
@@ -1472,7 +1472,7 @@
         overall.textContent = `${n} / ${all}`;
       },
       log: (msg) => {
-        const line = el('div', 'mdl-logline', msg);
+        const line = el('div', 'midl-logline', msg);
         logBox.appendChild(line);
         logBox.scrollTop = logBox.scrollHeight;
       },
@@ -1540,8 +1540,8 @@
     if ((kind === 'stories' || kind === 'highlights') && !authorised(kind)) return;
     if (!captureReady() && PLATFORM === 'instagram') {
       notify(
-        'MetaDL',
-        'Interact with the page (scroll once) so MetaDL can read the session, then retry.',
+        'MetaIncDL',
+        'Interact with the page (scroll once) so MetaIncDL can read the session, then retry.',
       );
       return;
     }
@@ -1569,7 +1569,7 @@
       }
       await runJob(items, label);
     } catch (err) {
-      notify('MetaDL', `Error: ${err.message}`);
+      notify('MetaIncDL', `Error: ${err.message}`);
     }
   }
 
@@ -1577,7 +1577,7 @@
   async function downloadFyp() {
     if (!adapter || !settings.fypBulk) return;
     if (typeof adapter.profileTimeline !== 'function') return;
-    notify('MetaDL', `Grabbing up to ${settings.fypCap} items from your feed…`);
+    notify('MetaIncDL', `Grabbing up to ${settings.fypCap} items from your feed…`);
     // The home feed enumerates via the same timeline mechanism on most surfaces;
     // for IG it's /api/v1/feed/timeline/. Implemented best-effort.
     try {
@@ -1586,7 +1586,7 @@
         return;
       await runJob(items, 'My feed');
     } catch (err) {
-      notify('MetaDL', `Feed error: ${err.message}`);
+      notify('MetaIncDL', `Feed error: ${err.message}`);
     }
   }
 
@@ -1621,9 +1621,9 @@
 
   /** Build the profile "⬇ Download ▾" dropdown. */
   function buildProfileDropdown(handle) {
-    const wrap = el('div', 'mdl-dd');
-    const btn = el('button', 'mdl-dd-btn', '⬇ Download ▾');
-    const menu = el('div', 'mdl-dd-menu');
+    const wrap = el('div', 'midl-dd');
+    const btn = el('button', 'midl-dd-btn', '⬇ Download ▾');
+    const menu = el('div', 'midl-dd-menu');
     const opts = [
       ['photos', 'Timeline Photos', settings.dlPhotos],
       ['videos', 'Timeline Videos', settings.dlVideos],
@@ -1634,7 +1634,7 @@
     ];
     for (const [kind, label, on] of opts) {
       if (!on) continue;
-      const item = el('button', 'mdl-dd-item', label);
+      const item = el('button', 'midl-dd-item', label);
       item.addEventListener('click', () => {
         menu.style.display = 'none';
         downloadProfileKind(handle, kind);
@@ -1653,7 +1653,7 @@
     if (!settings.profileDropdown || !adapter) return;
     const handle = profileHandle();
     if (!handle) return;
-    const existing = document.getElementById('mdl-profile-ctl');
+    const existing = document.getElementById('midl-profile-ctl');
     if (existing) {
       // Already mounted — but on profile→profile SPA navigation the old control
       // closes over the PREVIOUS handle, so rebuild when the handle changes.
@@ -1661,8 +1661,8 @@
       existing.remove();
     }
     const host = el('div', null);
-    host.id = 'mdl-profile-ctl';
-    host.className = 'mdl-float';
+    host.id = 'midl-profile-ctl';
+    host.className = 'midl-float';
     host.dataset.handle = handle;
     host.appendChild(buildProfileDropdown(handle));
     (document.body || document.documentElement).appendChild(host);
@@ -1673,10 +1673,10 @@
     if (!settings.fypBulk || !adapter || PLATFORM !== 'instagram') return;
     if (profileHandle()) return; // only on home
     if (location.pathname !== '/') return;
-    if (document.getElementById('mdl-feed-ctl')) return;
-    const host = el('div', 'mdl-float');
-    host.id = 'mdl-feed-ctl';
-    const btn = el('button', 'mdl-dd-btn', `⬇ Download feed (≤${settings.fypCap})`);
+    if (document.getElementById('midl-feed-ctl')) return;
+    const host = el('div', 'midl-float');
+    host.id = 'midl-feed-ctl';
+    const btn = el('button', 'midl-dd-btn', `⬇ Download feed (≤${settings.fypCap})`);
     btn.addEventListener('click', downloadFyp);
     host.appendChild(btn);
     (document.body || document.documentElement).appendChild(host);
@@ -1702,7 +1702,7 @@
   async function downloadSinglePost(code) {
     if (!adapter) return;
     if (!captureReady() && PLATFORM === 'instagram') {
-      notify('MetaDL', 'Scroll/interact once so MetaDL can read the session, then retry.');
+      notify('MetaIncDL', 'Scroll/interact once so MetaIncDL can read the session, then retry.');
       return;
     }
     try {
@@ -1710,7 +1710,7 @@
       const items = await adapter.single(code, owner);
       await runJob(items, `${owner} - post`);
     } catch (err) {
-      notify('MetaDL', `Error: ${err.message}`);
+      notify('MetaIncDL', `Error: ${err.message}`);
     }
   }
 
@@ -1725,10 +1725,10 @@
     if (!settings.overlayIcon || !adapter) return;
     const code = postPermalink();
     if (!code) return;
-    if (document.getElementById('mdl-post-ctl')) return;
-    const host = el('div', 'mdl-float');
-    host.id = 'mdl-post-ctl';
-    const btn = el('button', 'mdl-dd-btn', '⬇ Download this post');
+    if (document.getElementById('midl-post-ctl')) return;
+    const host = el('div', 'midl-float');
+    host.id = 'midl-post-ctl';
+    const btn = el('button', 'midl-dd-btn', '⬇ Download this post');
     btn.addEventListener('click', () => downloadSinglePost(code));
     host.appendChild(btn);
     (document.body || document.documentElement).appendChild(host);
@@ -1737,11 +1737,11 @@
   /** SPA route change handler — Meta apps navigate client-side. */
   function onRouteChange() {
     // Remove stale controls; re-mount for the new route.
-    const old = document.getElementById('mdl-profile-ctl');
+    const old = document.getElementById('midl-profile-ctl');
     if (old && !profileHandle()) old.remove();
-    const oldFeed = document.getElementById('mdl-feed-ctl');
+    const oldFeed = document.getElementById('midl-feed-ctl');
     if (oldFeed && location.pathname !== '/') oldFeed.remove();
-    const oldPost = document.getElementById('mdl-post-ctl');
+    const oldPost = document.getElementById('midl-post-ctl');
     if (oldPost && !postPermalink()) oldPost.remove();
     mountProfileControl();
     mountFeedControl();
@@ -1787,7 +1787,7 @@
   function registerMenu() {
     const add = (label, fn) => menuCommandIds.push(GM_registerMenuCommand(label, fn));
     const changed = (msg) => {
-      if (msg) notify('MetaDL', msg);
+      if (msg) notify('MetaIncDL', msg);
       refreshMenu();
     };
     const toggle = (label, key) => {
@@ -1801,7 +1801,8 @@
         const v = window.prompt(`${label}:`, String(settings[key]));
         if (v == null) return;
         const n = Number(v);
-        if (!Number.isFinite(n) || n < 0) return notify('MetaDL', 'Enter a non-negative number.');
+        if (!Number.isFinite(n) || n < 0)
+          return notify('MetaIncDL', 'Enter a non-negative number.');
         saveSetting(key, n);
         changed(`${label} set to ${n}${unit || ''}.`);
       });
@@ -1834,7 +1835,7 @@
     num('Delay jitter', 'jitterMs', ' ms');
     num('CDN download concurrency', 'cdnConcurrency', '');
     num('Enumeration window cap (/11 min)', 'windowCap', '');
-    add('Reset MetaDL settings to defaults', () => {
+    add('Reset MetaIncDL settings to defaults', () => {
       for (const k of Object.keys(DEFAULTS)) saveSetting(k, DEFAULTS[k]);
       changed('Settings reset to defaults.');
     });
@@ -1851,21 +1852,21 @@
   /** Inject the panel/control styles. */
   function injectStyles() {
     const css = `
-      .mdl-float{position:fixed;z-index:2147483600;bottom:20px;right:20px;font-family:system-ui,Arial,sans-serif}
-      .mdl-dd{position:relative}
-      .mdl-dd-btn,.mdl-cancel{background:#0a84ff;color:#fff;border:0;border-radius:8px;padding:9px 14px;font-size:13px;font-weight:600;cursor:pointer;box-shadow:0 2px 8px rgba(0,0,0,.3)}
-      .mdl-dd-menu{display:none;position:absolute;bottom:46px;right:0;background:#1c1c1e;border:1px solid #3a3a3c;border-radius:8px;overflow:hidden;min-width:180px;box-shadow:0 6px 20px rgba(0,0,0,.4)}
-      .mdl-dd-item{display:block;width:100%;text-align:left;background:none;border:0;color:#fff;padding:10px 14px;font-size:13px;cursor:pointer}
-      .mdl-dd-item:hover{background:#0a84ff}
-      .mdl-overlay-btn{position:absolute;top:8px;right:8px;z-index:60;width:30px;height:30px;border:0;border-radius:50%;background:rgba(0,0,0,.6);color:#fff;font-size:15px;cursor:pointer;display:flex;align-items:center;justify-content:center}
-      .mdl-panel{position:fixed;z-index:2147483601;bottom:20px;right:20px;width:340px;background:#1c1c1e;color:#fff;border:1px solid #3a3a3c;border-radius:12px;padding:14px;font-family:system-ui,Arial,sans-serif;font-size:13px;box-shadow:0 8px 30px rgba(0,0,0,.5)}
-      .mdl-title{font-weight:700;margin-bottom:8px}
-      .mdl-current{opacity:.85;margin-bottom:6px;word-break:break-all;min-height:1.2em}
-      .mdl-barwrap{height:6px;background:#3a3a3c;border-radius:3px;overflow:hidden;margin-bottom:6px}
-      .mdl-bar{height:100%;width:0;background:#0a84ff;transition:width .2s}
-      .mdl-overall{opacity:.7;margin-bottom:6px}
-      .mdl-log{max-height:120px;overflow:auto;font-size:11px;opacity:.75;margin-bottom:8px}
-      .mdl-cancel{width:100%}
+      .midl-float{position:fixed;z-index:2147483600;bottom:20px;right:20px;font-family:system-ui,Arial,sans-serif}
+      .midl-dd{position:relative}
+      .midl-dd-btn,.midl-cancel{background:#0a84ff;color:#fff;border:0;border-radius:8px;padding:9px 14px;font-size:13px;font-weight:600;cursor:pointer;box-shadow:0 2px 8px rgba(0,0,0,.3)}
+      .midl-dd-menu{display:none;position:absolute;bottom:46px;right:0;background:#1c1c1e;border:1px solid #3a3a3c;border-radius:8px;overflow:hidden;min-width:180px;box-shadow:0 6px 20px rgba(0,0,0,.4)}
+      .midl-dd-item{display:block;width:100%;text-align:left;background:none;border:0;color:#fff;padding:10px 14px;font-size:13px;cursor:pointer}
+      .midl-dd-item:hover{background:#0a84ff}
+      .midl-overlay-btn{position:absolute;top:8px;right:8px;z-index:60;width:30px;height:30px;border:0;border-radius:50%;background:rgba(0,0,0,.6);color:#fff;font-size:15px;cursor:pointer;display:flex;align-items:center;justify-content:center}
+      .midl-panel{position:fixed;z-index:2147483601;bottom:20px;right:20px;width:340px;background:#1c1c1e;color:#fff;border:1px solid #3a3a3c;border-radius:12px;padding:14px;font-family:system-ui,Arial,sans-serif;font-size:13px;box-shadow:0 8px 30px rgba(0,0,0,.5)}
+      .midl-title{font-weight:700;margin-bottom:8px}
+      .midl-current{opacity:.85;margin-bottom:6px;word-break:break-all;min-height:1.2em}
+      .midl-barwrap{height:6px;background:#3a3a3c;border-radius:3px;overflow:hidden;margin-bottom:6px}
+      .midl-bar{height:100%;width:0;background:#0a84ff;transition:width .2s}
+      .midl-overall{opacity:.7;margin-bottom:6px}
+      .midl-log{max-height:120px;overflow:auto;font-size:11px;opacity:.75;margin-bottom:8px}
+      .midl-cancel{width:100%}
     `;
     try {
       GM_addStyle(css);

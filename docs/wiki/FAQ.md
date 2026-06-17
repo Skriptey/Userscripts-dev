@@ -257,18 +257,19 @@ nothing if the page layout isn't recognised, so they can never break downloading
 No (as of v1.7.0). When you cancel, BunkrDL stops fetching new files but still
 **saves everything it had already downloaded** and queued, so completed files
 aren't wasted. Only the in-progress and not-yet-started files are skipped.
-## MetaDL
+
+## MetaIncDL
 
 **Q. Is this safe for my account?**
-MetaDL runs on your **real, logged-in** Instagram/Facebook/Threads account and
+MetaIncDL runs on your **real, logged-in** Instagram/Facebook/Threads account and
 only reads what your session can already see. Aggressive bulk grabbing can trip
 Meta's anti-automation and put a **checkpoint/challenge** on your account, so the
 defaults are deliberately conservative (slow pacing, a per-window request cap, a
-200-item feed cap) and MetaDL **hard-stops** the instant it sees a checkpoint.
+200-item feed cap) and MetaIncDL **hard-stops** the instant it sees a checkpoint.
 Only download your own / authorised content, and don't raise the limits casually.
 
-**Q. It says "interact with the page to arm MetaDL."**
-MetaDL reuses the page's own session and queries — it needs the relevant request
+**Q. It says "interact with the page to arm MetaIncDL."**
+MetaIncDL reuses the page's own session and queries — it needs the relevant request
 to have fired first. **Scroll the profile (or open the tab/post) once**, then
 retry. On a cold route the query simply hasn't happened yet.
 
@@ -277,7 +278,7 @@ Stop. Open the site normally, clear the challenge, wait a while, and raise the
 **Delay between pages** / lower the **Feed item cap** before trying again.
 
 **Q. Why are some images saved as PNG (or still webp)?**
-MetaDL always tries the **native JPEG** variant first. If only webp is available
+MetaIncDL always tries the **native JPEG** variant first. If only webp is available
 it converts per your **webp fallback** setting — **PNG** (default, lossless),
 **JPG**, or **keep** (the original `.webp`). Both PNG and JPG **carry any EXIF
 across** (PNG via an `eXIf` chunk, JPG via APP1). Meta usually strips original

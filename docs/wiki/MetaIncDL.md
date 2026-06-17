@@ -1,34 +1,34 @@
-# MetaDL
+# MetaIncDL
 
 **Download your own / authorised photos, videos, stories, reels & highlights**
 from **Instagram, Facebook and Threads** in maximum original quality (images
 never webp), optionally bundled into size-capped ZIPs.
 
 > ⚠️ **Use responsibly — and mind your account.** Download only your own content
-> or content you're authorised to keep. MetaDL runs on your **real, logged-in
+> or content you're authorised to keep. MetaIncDL runs on your **real, logged-in
 > account** and reads only what your session can already see. Aggressive bulk
 > grabbing can put a **checkpoint/challenge on your account**, so defaults are
-> conservative and MetaDL **hard-stops** on any checkpoint.
+> conservative and MetaIncDL **hard-stops** on any checkpoint.
 
 > 🧪 **Beta — needs in-browser testing.** Meta's internal endpoints + token
 > capture can only be validated in a real logged-in browser, and Meta's GraphQL
 > `doc_id`s / field names rotate. Please report what works.
 
-- **Install:** <https://skriptey.github.io/Userscripts/metadl/metadl.user.js>
-- **Source & per-script README:** [`scripts/metadl/`](https://github.com/Skriptey/Userscripts/tree/main/scripts/metadl)
+- **Install:** <https://skriptey.github.io/Userscripts/metaincdl/metaincdl.user.js>
+- **Source & per-script README:** [`scripts/metaincdl/`](https://github.com/Skriptey/Userscripts/tree/main/scripts/metaincdl)
 
 ---
 
 ## Quick start
 
 1. Install [Tampermonkey](https://www.tampermonkey.net/) (recommended) or
-   [Violentmonkey](https://violentmonkey.github.io/), then MetaDL.
+   [Violentmonkey](https://violentmonkey.github.io/), then MetaIncDL.
 2. Log in to Instagram / Facebook / Threads and open a **profile**.
 3. Click the floating **⬇ Download ▾** button (bottom-right) and choose a type.
    Approve the cross-origin prompt (**Always allow** the Meta CDN hosts) and
    watch the progress panel.
 
-If MetaDL says **"interact with the page to arm"**, scroll the profile (or open
+If MetaIncDL says **"interact with the page to arm"**, scroll the profile (or open
 the tab) once so it can capture the query, then retry.
 
 ## What you can download
@@ -51,7 +51,7 @@ feed** (Instagram) a **⬇ Download feed** button grabs up to your cap (default
 
 - **Max original quality** — images from the API's native candidate list (not the
   downscaled DOM `<img>`); videos from the highest-bitrate progressive variant.
-- **Never webp.** MetaDL tries the **native JPEG** variant first (rewriting the
+- **Never webp.** MetaIncDL tries the **native JPEG** variant first (rewriting the
   CDN `stp` `dst-webp→dst-jpg` token) and sniffs the magic bytes; only if it's
   still webp and no native variant exists does it transcode in-tab. The **webp
   fallback** setting picks **PNG** (default, lossless), **JPG** (EXIF carried
@@ -68,7 +68,7 @@ concurrency, enumeration window cap), and reset-to-defaults.
 
 ## How it works
 
-All three sites share Meta's Relay **GraphQL** substrate, so MetaDL is one script
+All three sites share Meta's Relay **GraphQL** substrate, so MetaIncDL is one script
 with thin per-platform adapters. It **captures** the page's own session by
 passively hooking `fetch`/`XHR` at `document-start` (reading `X-IG-App-ID`,
 `X-CSRFToken`, `fb_dtsg`, `lsd`, and the rotating `doc_id` map — never mutating
@@ -76,5 +76,5 @@ requests) and **replays** Meta's own internal endpoints to enumerate + resolve
 media, then downloads through the same engine as **[BunkrDL](BunkrDL)**.
 
 See the per-script
-[README](https://github.com/Skriptey/Userscripts/blob/main/scripts/metadl/README.md)
+[README](https://github.com/Skriptey/Userscripts/blob/main/scripts/metaincdl/README.md)
 and the **[FAQ](FAQ)**.

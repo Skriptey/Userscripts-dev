@@ -5,7 +5,7 @@
 **Scripts**
 
 - [BunkrDL](BunkrDL)
-- [MetaDL](MetaDL)
+- [MetaIncDL](MetaIncDL)
 - [ITAM Enhancer](ITAMenhancer)
 - [MB ISWC Seeder](MB-ISWC-Seeder)
 - [Tidal Enhancer](Tidal-Enhancer)

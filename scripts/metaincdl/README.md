@@ -1,4 +1,4 @@
-# MetaDL — Instagram / Facebook / Threads downloader
+# MetaIncDL — Instagram / Facebook / Threads downloader
 
 Adds **download controls** to Instagram, Facebook and Threads. On a profile you
 get a **⬇ Download ▾** dropdown (Timeline Photos / Videos / Stories / Reels /
@@ -9,10 +9,10 @@ be bundled into **size-capped ZIPs** (the BunkrDL model).
 > ### ⚠️ Use responsibly — and mind your account
 >
 > Download only **your own** content, or content you are **authorised** to keep.
-> MetaDL runs on **your real, logged-in account** and only ever reads what your
+> MetaIncDL runs on **your real, logged-in account** and only ever reads what your
 > session can already see (it bypasses no access control). Aggressive bulk
 > grabbing can trip Meta's anti-automation and put a **checkpoint/challenge on
-> your account**, so the defaults are deliberately conservative and MetaDL
+> your account**, so the defaults are deliberately conservative and MetaIncDL
 > **hard-stops** the moment it sees a checkpoint. Stories/Highlights are gated
 > behind an "I'm authorised" confirmation.
 
@@ -27,7 +27,7 @@ be bundled into **size-capped ZIPs** (the BunkrDL model).
 1. Install [Tampermonkey](https://www.tampermonkey.net/) (recommended) or
    [Violentmonkey](https://violentmonkey.github.io/).
 
-   ➡️ **[Install MetaDL](https://skriptey.github.io/Userscripts/metadl/metadl.user.js)**
+   ➡️ **[Install MetaIncDL](https://skriptey.github.io/Userscripts/metaincdl/metaincdl.user.js)**
 
 2. Log in to Instagram, Facebook or Threads and open a profile. Approve the
    cross-origin request prompt (choose **Always allow** for the Meta CDN hosts).
@@ -59,7 +59,7 @@ infinite, so the cap (and a hard-stop on any checkpoint) is mandatory.
 - **Maximum original quality** — images come from the API's native candidate
   list (not the page's downscaled `<img>`), videos from the highest-bitrate
   progressive variant.
-- **Never webp.** MetaDL prefers the native JPEG variant (it rewrites the CDN
+- **Never webp.** MetaIncDL prefers the native JPEG variant (it rewrites the CDN
   `stp` `dst-webp→dst-jpg` token), sniffs the magic bytes after download, and
   only if the bytes are still webp **and** no native variant is reachable does it
   transcode in-tab (`createImageBitmap` → `OffscreenCanvas`). The
@@ -97,25 +97,25 @@ Every feature is an **independent toggle**, persisted via GM storage:
 | Delay between pages / jitter            | 2500 / 1500 ms | Polite pacing between enumeration requests.                 |
 | CDN download concurrency                | 3              | Parallel byte downloads (not GraphQL-throttled).            |
 | Enumeration window cap (/11 min)        | 18             | Max enumeration requests per rolling 11 minutes.            |
-| Reset MetaDL settings to defaults       | —              | Restore all settings.                                       |
+| Reset MetaIncDL settings to defaults    | —              | Restore all settings.                                       |
 
 ## How it works (for maintainers)
 
-All three sites are the same **Meta/Relay GraphQL** substrate, so MetaDL is one
+All three sites are the same **Meta/Relay GraphQL** substrate, so MetaIncDL is one
 script with thin per-platform adapters.
 
 - **Capture, don't mint.** At `@run-at document-start` (before the app boots)
-  MetaDL installs **passive** wrappers on the page's own `window.fetch` and
+  MetaIncDL installs **passive** wrappers on the page's own `window.fetch` and
   `XMLHttpRequest` (via `unsafeWindow`; on Firefox through `exportFunction`). It
   **reads** the auth the page already sends — `X-IG-App-ID`, `X-CSRFToken`,
   `X-IG-WWW-Claim`, `X-ASBD-ID`, `fb_dtsg`, `lsd` — and the rotating GraphQL
   `doc_id` ↔ friendly-name map, **never mutating** a request and always calling
   through.
-- **Replay.** MetaDL then calls Meta's **own internal endpoints** (e.g. IG
+- **Replay.** MetaIncDL then calls Meta's **own internal endpoints** (e.g. IG
   `/api/v1/feed/user/<id>/`, `/api/v1/feed/reels_media/`, `/api/v1/clips/user/`;
   GraphQL replays for Threads/FB) same-origin with the session cookies, paging on
   the feed cursor. Nothing that rotates is hardcoded; if a needed query hasn't
-  fired yet on a cold route, MetaDL asks you to interact with the page to "arm"
+  fired yet on a cold route, MetaIncDL asks you to interact with the page to "arm"
   it.
 - **Resolve + download.** A generic media walker picks the max-quality
   image/video URL from the JSON (`image_versions2.candidates` / `video_versions`,
@@ -138,7 +138,7 @@ script with thin per-platform adapters.
 
 ## Troubleshooting
 
-- **"Interact with the page to arm MetaDL."** A needed query hasn't fired yet —
+- **"Interact with the page to arm MetaIncDL."** A needed query hasn't fired yet —
   scroll the profile/open the tab once, then retry.
 - **A checkpoint/challenge appeared.** Stop, open the site normally and clear it
   before trying again, and raise the delays / lower the cap.
