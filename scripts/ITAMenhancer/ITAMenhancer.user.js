@@ -15,6 +15,7 @@
 // @grant         GM_addStyle
 // @grant         GM_setClipboard
 // @grant         GM_registerMenuCommand
+// @grant         GM_unregisterMenuCommand
 // @grant         GM_getValue
 // @grant         GM_setValue
 // @grant         GM_notification
@@ -467,14 +468,20 @@
     });
   }
 
+  /** Filename suffix per cover-art kind: static "Cover", and the two motion
+   *  variants "SquareCover" / "VerticalCover" — so files land as
+   *  "<artist> - <album>_<suffix>.<ext>". */
+  const coverSuffix = (kind) =>
+    kind === 'vertical' ? 'VerticalCover' : kind === 'square' ? 'SquareCover' : 'Cover';
+
   /** Download the album's highest-resolution cover art as a file named
-   *  "<artist> - <album>_cover.<ext>". */
+   *  "<artist> - <album>_Cover.<ext>". */
   async function downloadCoverArt(model) {
     const url = maxArtworkUrl(model && model.artwork);
     if (!url) return toast('No cover art found');
     const extMatch = url.split('?')[0].match(/\.(jpe?g|png|webp|tiff?)$/i);
     const ext = (extMatch ? extMatch[1] : 'jpg').toLowerCase();
-    const name = `${safeName(model.artist)} - ${safeName(model.name)}_cover.${ext}`;
+    const name = `${safeName(model.artist)} - ${safeName(model.name)}_${coverSuffix('static')}.${ext}`;
     toast('Downloading cover art…');
     try {
       downloadBlob(await fetchBlob(url), name);
@@ -602,7 +609,10 @@
     toast(`Downloading ${kind} animated cover…`);
     try {
       const blob = await downloadMotionBlob(url, settings.motionRes);
-      downloadBlob(blob, `${safeName(model.artist)} - ${safeName(model.name)}_cover_${kind}.mp4`);
+      downloadBlob(
+        blob,
+        `${safeName(model.artist)} - ${safeName(model.name)}_${coverSuffix(kind)}.mp4`,
+      );
       toast(`${kind[0].toUpperCase() + kind.slice(1)} cover saved ✓`);
     } catch (err) {
       toast(`Failed: ${err.message}`);
@@ -623,9 +633,9 @@
       toast('Building cover-art ZIP…');
       try {
         const zip = new JSZip();
-        if (src.static) zip.file('cover.jpg', await fetchBlob(src.static));
+        if (src.static) zip.file(`${coverSuffix('static')}.jpg`, await fetchBlob(src.static));
         for (const [kind, url] of motions) {
-          zip.file(`cover_${kind}.mp4`, await downloadMotionBlob(url, 'L'));
+          zip.file(`${coverSuffix(kind)}.mp4`, await downloadMotionBlob(url, 'L'));
         }
         downloadBlob(await zip.generateAsync({ type: 'blob' }), `${artist} - ${name}_CoverArt.zip`);
         toast('Cover-art ZIP saved ✓');
@@ -635,11 +645,15 @@
     } else {
       toast(`Saving separately — ${settings.motionRes} is too large to ZIP…`);
       try {
-        if (src.static) downloadBlob(await fetchBlob(src.static), `${artist} - ${name}_cover.jpg`);
+        if (src.static)
+          downloadBlob(
+            await fetchBlob(src.static),
+            `${artist} - ${name}_${coverSuffix('static')}.jpg`,
+          );
         for (const [kind, url] of motions) {
           downloadBlob(
             await downloadMotionBlob(url, settings.motionRes),
-            `${artist} - ${name}_cover_${kind}.mp4`,
+            `${artist} - ${name}_${coverSuffix(kind)}.mp4`,
           );
         }
         toast('Cover art saved (separate files) ✓');
@@ -1247,88 +1261,144 @@
   }
 
   // -------------------------------------------------------------------------
-  //  Section 8 — settings menu
+  //  Section 8 — settings menu (live-updating labels)
   // -------------------------------------------------------------------------
+  //
+  //  LIVE-UPDATING LABELS — userscript-manager menus historically showed a STATIC
+  //  caption, so flipping a setting left its "…: on/off" label stale until the page
+  //  reloaded. Modern Tampermonkey and Violentmonkey fix this: re-registering a
+  //  command with the same `id` updates its caption in place (TM), and VM re-renders
+  //  its menu when commands change. We exploit that by rebuilding every command from
+  //  one declarative list (buildMenu) whenever a setting changes, so labels track
+  //  state live. `autoClose:false` (TM) keeps the menu open after a click so the
+  //  flip is visible immediately. Managers without GM_unregisterMenuCommand (e.g.
+  //  classic Greasemonkey) degrade gracefully — commands register once and labels
+  //  refresh on the next page load, exactly as before. NB the on-page UI itself is
+  //  injected at load, so applying a toggle to what's ALREADY rendered still needs a
+  //  reload; it's the menu label that updates instantly.
 
-  function registerMenu() {
-    // Feature toggles (standard userscript-manager menu commands).
-    GM_registerMenuCommand(`Show audio formats: ${settings.showFormats ? 'on' : 'off'}`, () => {
-      saveSetting('showFormats', !settings.showFormats);
-      toast(`Audio formats ${settings.showFormats ? 'on' : 'off'} (reload to apply)`);
-    });
-    GM_registerMenuCommand(
-      `Show barcodes (UPC) & ISRCs: ${settings.showBarcodeIsrc ? 'on' : 'off'}`,
-      () => {
-        saveSetting('showBarcodeIsrc', !settings.showBarcodeIsrc);
-        toast(`Barcodes & ISRCs ${settings.showBarcodeIsrc ? 'on' : 'off'} (reload to apply)`);
-      },
-    );
-    GM_registerMenuCommand(
-      `Per-track formats column: ${settings.perTrackFormats ? 'on' : 'off'}`,
-      () => {
-        saveSetting('perTrackFormats', !settings.perTrackFormats);
-        toast(
-          `Per-track formats ${settings.perTrackFormats ? 'on' : 'off'} (needs "Show barcodes & ISRCs"; reload)`,
-        );
-      },
-    );
-    GM_registerMenuCommand(
-      `Classical Work column: ${settings.classicalInfo ? 'on' : 'off'}`,
-      () => {
-        saveSetting('classicalInfo', !settings.classicalInfo);
-        toast(
-          `Classical Work column ${settings.classicalInfo ? 'on' : 'off'} (needs "Show barcodes & ISRCs"; reload)`,
-        );
-      },
-    );
-    GM_registerMenuCommand(`Inline format badges: ${settings.autoBadges ? 'on' : 'off'}`, () => {
-      saveSetting('autoBadges', !settings.autoBadges);
-      toast(
-        `Inline badges ${settings.autoBadges ? 'on' : 'off'} (needs "Show audio formats"; reload)`,
-      );
-    });
-    GM_registerMenuCommand(
-      `Integrate Harmony lookup: ${settings.harmonyLookup ? 'on' : 'off'}`,
-      () => {
-        saveSetting('harmonyLookup', !settings.harmonyLookup);
-        toast(`Harmony lookup ${settings.harmonyLookup ? 'on' : 'off'} (reload to apply)`);
-      },
-    );
-    GM_registerMenuCommand(`Download cover art button: ${settings.coverArt ? 'on' : 'off'}`, () => {
-      saveSetting('coverArt', !settings.coverArt);
-      toast(`Cover-art button ${settings.coverArt ? 'on' : 'off'} (reload to apply)`);
-    });
-    // Prompt (not a click-to-cycle), because Tampermonkey can't live-update a
-    // menu label, so cycling looked dead. Mirrors the "Locale override" pattern.
-    GM_registerMenuCommand(`Animated cover-art resolution: ${settings.motionRes}`, () => {
-      const v = window.prompt(
-        'Animated cover-art resolution — enter L (1080), XL (2160), or Max (highest):',
-        settings.motionRes,
-      );
-      if (v === null) return; // cancelled
-      const choice = { l: 'L', xl: 'XL', max: 'Max' }[v.trim().toLowerCase()];
-      if (!choice) return; // invalid input — ignore, keep current
-      saveSetting('motionRes', choice);
-      toast(`Resolution: ${choice} — L=1080, XL=2160, Max=highest (≫ size at XL/Max)`);
-    });
-    GM_registerMenuCommand(
-      `Locale override (current: ${settings.locale || 'storefront default'})`,
-      () => {
-        const v = window.prompt(
-          'Apple Music locale (e.g. en-US, ja-JP) — blank = storefront default:',
-          settings.locale,
-        );
-        if (v !== null) saveSetting('locale', v.trim());
-      },
-    );
-    GM_registerMenuCommand('Clear cached Apple Music token', () => {
-      try {
-        GM_setValue(TOKEN_KEY, null);
-      } catch {
-        /* ignore */
+  const canRefreshMenu = typeof GM_unregisterMenuCommand === 'function';
+  let menuCmdIds = []; // ids of the currently-registered commands, for teardown
+  let menuBuilt = false;
+
+  /** (Re)register one command and return its id. Passing the options object
+   *  (stable `id` + `autoClose:false`) is what lets Tampermonkey update a caption
+   *  in place and keep the menu open after a click; managers that reject the object
+   *  fall back to a plain registration (still works — just no live caption refresh). */
+  function addMenuCommand(id, label, onClick) {
+    try {
+      return GM_registerMenuCommand(label, onClick, { id, autoClose: false });
+    } catch {
+      return GM_registerMenuCommand(label, onClick) ?? id;
+    }
+  }
+
+  /** Rebuild the whole menu so every label reflects the current settings. When the
+   *  manager can remove commands we tear the previous set down first (so nothing
+   *  duplicates); when it can't, we build exactly once and let labels refresh on the
+   *  next reload. */
+  function rebuildMenu() {
+    if (canRefreshMenu) {
+      for (const id of menuCmdIds) {
+        try {
+          GM_unregisterMenuCommand(id);
+        } catch {
+          /* ignore */
+        }
       }
-      toast('Token cache cleared');
-    });
+    } else if (menuBuilt) {
+      return; // can't unregister → don't pile up duplicate commands
+    }
+    menuCmdIds = buildMenu();
+    menuBuilt = true;
+  }
+
+  /** Flip a boolean setting, repaint the menu so its label updates live, and confirm
+   *  with a toast. The badges/columns/buttons are injected at page load, so a reload
+   *  is still needed to apply the change to what's already on screen. */
+  function toggleSetting(key, label, dependsOn) {
+    saveSetting(key, !settings[key]);
+    rebuildMenu(); // live label refresh
+    toast(
+      `${label} ${settings[key] ? 'on' : 'off'} — reload to apply${dependsOn ? ` (needs "${dependsOn}")` : ''}`,
+    );
+  }
+
+  /** Register every command from the CURRENT settings and return their ids (so the
+   *  next rebuild can tear them down). Labels are computed here, so each rebuild
+   *  re-evaluates them against the latest settings — that's what keeps them live. */
+  function buildMenu() {
+    const on = (v) => (v ? 'on' : 'off');
+    return [
+      addMenuCommand('showFormats', `Show audio formats: ${on(settings.showFormats)}`, () =>
+        toggleSetting('showFormats', 'Audio formats'),
+      ),
+      addMenuCommand(
+        'showBarcodeIsrc',
+        `Show barcodes (UPC) & ISRCs: ${on(settings.showBarcodeIsrc)}`,
+        () => toggleSetting('showBarcodeIsrc', 'Barcodes & ISRCs'),
+      ),
+      addMenuCommand(
+        'perTrackFormats',
+        `Per-track formats column: ${on(settings.perTrackFormats)}`,
+        () => toggleSetting('perTrackFormats', 'Per-track formats', 'Show barcodes (UPC) & ISRCs'),
+      ),
+      addMenuCommand('classicalInfo', `Classical Work column: ${on(settings.classicalInfo)}`, () =>
+        toggleSetting('classicalInfo', 'Classical Work column', 'Show barcodes (UPC) & ISRCs'),
+      ),
+      addMenuCommand('autoBadges', `Inline format badges: ${on(settings.autoBadges)}`, () =>
+        toggleSetting('autoBadges', 'Inline badges', 'Show audio formats'),
+      ),
+      addMenuCommand(
+        'harmonyLookup',
+        `Integrate Harmony lookup: ${on(settings.harmonyLookup)}`,
+        () => toggleSetting('harmonyLookup', 'Harmony lookup'),
+      ),
+      addMenuCommand('coverArt', `Download cover art button: ${on(settings.coverArt)}`, () =>
+        toggleSetting('coverArt', 'Cover-art button'),
+      ),
+      // Prompt items: the label now refreshes live once you choose, so the new value
+      // shows without reopening the menu (this is what used to "look dead").
+      addMenuCommand('motionRes', `Animated cover-art resolution: ${settings.motionRes}`, () => {
+        const v = window.prompt(
+          'Animated cover-art resolution — enter L (1080), XL (2160), or Max (highest):',
+          settings.motionRes,
+        );
+        if (v === null) return; // cancelled
+        const choice = { l: 'L', xl: 'XL', max: 'Max' }[v.trim().toLowerCase()];
+        if (!choice) return; // invalid input — ignore, keep current
+        saveSetting('motionRes', choice);
+        rebuildMenu();
+        toast(`Resolution: ${choice} — L=1080, XL=2160, Max=highest (≫ size at XL/Max)`);
+      }),
+      addMenuCommand(
+        'locale',
+        `Locale override (current: ${settings.locale || 'storefront default'})`,
+        () => {
+          const v = window.prompt(
+            'Apple Music locale (e.g. en-US, ja-JP) — blank = storefront default:',
+            settings.locale,
+          );
+          if (v === null) return;
+          saveSetting('locale', v.trim());
+          rebuildMenu();
+          toast(`Locale: ${settings.locale || 'storefront default'} — reload to apply`);
+        },
+      ),
+      addMenuCommand('clearToken', 'Clear cached Apple Music token', () => {
+        try {
+          GM_setValue(TOKEN_KEY, null);
+        } catch {
+          /* ignore */
+        }
+        toast('Token cache cleared');
+      }),
+    ];
+  }
+
+  /** Build the menu for the first time; later refreshes go through rebuildMenu(). */
+  function registerMenu() {
+    rebuildMenu();
   }
 
   // -------------------------------------------------------------------------

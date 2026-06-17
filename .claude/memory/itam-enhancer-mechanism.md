@@ -72,6 +72,27 @@ is captured but deliberately NOT shown as a column — the track Title already
 carries the movement inline; it surfaces only in the Copy-as-JSON export. Keep the
 user-facing wording "Work" (not "work/movement") so the label matches the UI.
 
+**Cover-art filenames (v1.4.0):** `coverSuffix(kind)` → static `Cover`, motion
+`SquareCover` / `VerticalCover`. Downloads: `<artist> - <album>_Cover.<ext>`,
+`…_SquareCover.mp4`, `…_VerticalCover.mp4`; ZIP entries `Cover.jpg` /
+`SquareCover.mp4` / `VerticalCover.mp4` (the "All" archive stays `…_CoverArt.zip`).
+
+**Live-updating menu (v1.4.0):** `registerMenu` → `rebuildMenu` → `buildMenu`
+(declarative list). Each toggle/prompt calls `rebuildMenu()` so labels refresh
+live. Needs `@grant GM_unregisterMenuCommand`; `addMenuCommand` passes
+`{id, autoClose:false}` (Tampermonkey updates the caption in place and keeps the
+menu open; Violentmonkey re-renders). Managers lacking GM_unregisterMenuCommand
+build once and refresh labels on reload. Reusable pattern: [[live-updating-gm-menu]].
+
+**amp-api credits/composers (probed live 2026-06-17, for the ISWC idea):** the song
+endpoint exposes NO ISWC, and `composerName` is FREE TEXT (e.g. "A, B & C"). But
+`?include=composers` adds a `composers` relationship (individual composer _artist_
+entities — names + Apple ids only, no IPI/ISNI/ISWC) and `?include=credits` adds a
+`credits` relationship of `role-categories` (performer / composer-and-lyrics /
+production-and-engineering), drillable to people + roles. So Apple is a source of
+structured CREDITS but NOT of ISWCs — any ISWC must come from elsewhere (MusicBrainz
+already has it, or an external ISWC DB; CISAC ISWCNet has no free/clean API).
+
 **Per-track formats (v1.3.0):** albums request `extend=editorialVideo,audioTraits`
 so each track returns its own `.audioTraits` — a track CAN differ from the
 album-level set (verified: album `[lossless,lossy-stereo]` vs a track

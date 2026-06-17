@@ -40,11 +40,11 @@ covered automatically (Apple redirects them to Apple Music).
   barcode, then opens MagicISRC pre-filled with the release and its ISRCs.
 - **Harmony lookup** — opens a [Harmony](https://harmony.pulsewidth.org.uk/)
   cross-service release lookup, providers pre-selected and UPC pre-filled (albums).
-- **Cover-art download** — static (highest-res JPEG); and when the album has
-  **animated (motion) artwork**, a dropdown for **Static / Square / Vertical /
-  All** (`.mp4`). **All** → a `<artist> - <album>_CoverArt.zip` at the L
-  resolution. Resolution is set via **Animated cover-art resolution** (L 1080 /
-  XL 2160 / Max highest).
+- **Cover-art download** — static (highest-res JPEG, `<artist> - <album>_Cover.jpg`);
+  and when the album has **animated (motion) artwork**, a dropdown for **Static /
+  Square / Vertical / All** (`.mp4` — `…_SquareCover.mp4` / `…_VerticalCover.mp4`).
+  **All** → a `<artist> - <album>_CoverArt.zip` at the L resolution. Resolution is
+  set via **Animated cover-art resolution** (L 1080 / XL 2160 / Max highest).
 - Works on **album / song / music-video** pages on both **music.apple.com** and
   **classical.music.apple.com** (Apple Music Classical), every storefront, and
   follows the single-page navigation. Legacy `itunes.apple.com` links aren't
@@ -68,7 +68,9 @@ Userscript-manager menu (toolbar icon, on an Apple Music page):
 | Clear cached Apple Music token | —                  | Re-captured on next use.                                                                 |
 
 Each feature set toggles independently from the manager's menu; the panel shows
-only the enabled sets.
+only the enabled sets. In current Tampermonkey/Violentmonkey the menu labels update
+**live** as you toggle (older managers refresh them on reload); the on-page UI
+applies on the next page load.
 
 ## Tokens (FYI)
 

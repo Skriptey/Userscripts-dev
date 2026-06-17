@@ -68,9 +68,17 @@ use the **Harmony** button to match or add the release first — it won't open
 MagicISRC blank. The MusicBrainz lookup happens only when you click the button.
 
 **Q. The "Animated cover-art resolution" menu item looked like it did nothing.**
-It used to cycle L → XL → Max on each click, but userscript managers can't refresh
-a menu label live, so it looked stuck. It now opens a small **prompt** — type
-`L`, `XL`, or `Max` (1080 / 2160 / highest) and it saves your choice.
+It opens a small **prompt** — type `L`, `XL`, or `Max` (1080 / 2160 / highest) and
+it saves your choice. In current Tampermonkey/Violentmonkey the menu label now also
+updates live to show the value you picked (older managers refresh it on the next
+page load).
+
+**Q. Do the settings-menu toggles update live now?**
+Yes. In current Tampermonkey and Violentmonkey each toggle flips its `…: on/off`
+label immediately — the menu even stays open, so you can flip several in a row.
+Managers without live-menu support refresh the labels on the next page load. The
+on-page badges/columns/buttons are added when the page loads, so **reload** to
+apply a toggle to what's already on screen.
 
 **Q. The badges didn't appear on an album.**
 Apple Music's layout class names change often, so inline badge placement is
@@ -91,12 +99,13 @@ stronger match. Toggle it with "Integrate Harmony lookup".
 
 **Q. What quality is the downloaded cover art?**
 Static art is the highest resolution Apple exposes (the artwork's native
-dimensions), saved as `<artist> - <album>_cover.jpg`.
+dimensions), saved as `<artist> - <album>_Cover.jpg`.
 
 **Q. Can I download animated (motion) cover art?**
 Yes — when an album has it, the **Download cover art** button becomes a dropdown:
 **Static**, **Square animated**, **Vertical animated**, or **All**. Animated
-covers save as `.mp4`. **All** bundles them into `<artist> - <album>_CoverArt.zip`
+covers save as `.mp4` (`<artist> - <album>_SquareCover.mp4` /
+`…_VerticalCover.mp4`). **All** bundles them into `<artist> - <album>_CoverArt.zip`
 (at the L resolution). Pick the resolution with the **Animated cover-art
 resolution** menu item — **L** (1080) / **XL** (2160) / **Max** (highest); note
 XL and Max are **very large** (hundreds of MB), so at those sizes the animated

@@ -56,14 +56,15 @@ special: Apple redirects them to `music.apple.com`, where the script runs.
   release lookup for the album with the main providers pre-selected and the
   album's UPC pre-filled (album pages).
 - **Cover-art download** — saves the **highest-resolution** static cover as
-  `<artist> - <album>_cover.jpg`. When the album has **animated (motion)
+  `<artist> - <album>_Cover.jpg`. When the album has **animated (motion)
   artwork**, the button becomes a dropdown — **Static**, **Square animated**,
   **Vertical animated**, or **All**. Animated covers download as `.mp4`
-  (Apple serves them as unencrypted fMP4 over HLS). **All** bundles everything
-  into `<artist> - <album>_CoverArt.zip` at the **L** resolution; at **XL/Max**
-  the (huge) animated files save separately instead of zipping. Resolution is
-  set via the **Animated cover-art resolution** menu item (**L** 1080 ·
-  **XL** 2160 · **Max** highest).
+  (`<artist> - <album>_SquareCover.mp4` / `…_VerticalCover.mp4`; Apple serves them
+  as unencrypted fMP4 over HLS). **All** bundles everything into
+  `<artist> - <album>_CoverArt.zip` at the **L** resolution; at **XL/Max** the
+  (huge) animated files save separately instead of zipping. Resolution is set via
+  the **Animated cover-art resolution** menu item (**L** 1080 · **XL** 2160 ·
+  **Max** highest).
 - Works on **album**, **song**, and **music-video** pages on both
   **music.apple.com** and **classical.music.apple.com** (Apple Music Classical),
   across all storefronts, and follows the in-app (single-page) navigation. The
@@ -90,7 +91,11 @@ Open your userscript manager's menu (its toolbar icon, on an Apple Music page):
 | Clear cached Apple Music token | —                  | Forget the cached catalog credential (re-captured on next use).                                                                 |
 
 Each feature set can be turned on/off independently from the userscript manager's
-menu; the panel and badges render only the enabled sets.
+menu; the panel and badges render only the enabled sets. In current Tampermonkey
+and Violentmonkey the menu **labels update live** the instant you toggle (the
+`…: on/off` caption flips without reopening the menu) — older managers refresh the
+label on the next page load. Either way, the on-page UI is injected at load, so
+**reload the page** to apply a change to what's already on screen.
 
 ## How it works (for maintainers)
 
