@@ -127,6 +127,14 @@ It only appears when you're **logged in to Apple Music** _and_ the release has l
 word lyrics also only exist for songs Apple has “Sing” data for — other songs still
 offer Line-by-Line and Static.
 
+**Q. I picked Word-by-Word but some tracks aren't word-synced — what happens?**
+Each track **automatically falls back** to the next-best format it actually has:
+**Word-by-Word → Line-by-Line → Static** (and **Line-by-Line → Static**). So an album
+where only some tracks have “Sing” lyrics still downloads complete — word-synced where
+available, line-synced or plain text otherwise. The confirmation toast tells you if any
+tracks fell back. Tracks with no lyrics at all are skipped, and any error is shown as a
+toast (so a download can't silently do nothing).
+
 **Q. What does “Find ISWCs” do?**
 Apple shows the **writers** of a song but not its **ISWC** (the International Standard
 Musical Work Code — the composition's counterpart to a recording's ISRC). **Find ISWCs**
