@@ -20,7 +20,7 @@ Hard-won operational facts for `scripts/ITAMenhancer/ITAMenhancer.user.js`, from
 ## Word-by-word fidelity (v1.7.4)
 
 - The Word-by-Word `.lrc` is an **enhanced "A2" LRC** that embeds per-word timestamps (`[mm:ss.xx]<mm:ss.xx>word …`) — "LRC" is NOT line-only, so word timing IS preserved when `parseLyricsTtml` finds `<span begin=…>` inside `<p>`.
-- **User decision (confirmed):** Word-by-Word saves **both** the `.lrc` AND Apple's raw `.ttml` source per track (lossless backstop). Only the word tier emits the `.ttml`.
+- **User decision (confirmed):** Word-by-Word saves **both** the `.lrc` AND Apple's raw `.ttml` source per track (lossless backstop). Only the word tier emits the `.ttml`. The `.ttml` is **pretty-printed** by default (v1.7.6, `prettyTtml` + `Pretty-print lyrics .ttml` toggle): a pure-string re-indenter that ONLY re-indents structural containers (`TTML_BLOCK` set) and reproduces every `<p>` line byte-for-byte (word spacing/timing untouched), with a normalize-and-compare integrity net that falls back to raw on any mismatch. No DOM round-trip (avoids namespace rewrites).
 - `fetchLyricsTtml` reads `attributes.ttml || attributes.ttmlLocalizations` and requests `?extend=ttmlLocalizations` (some songs store TTML only there). `word=2 line=11` on Ne-Yo "Year of the Gentleman" appears correct — only 2 tracks have Apple "Sing" word data.
 
 ## Inline album-page badges/buttons don't place on some albums
