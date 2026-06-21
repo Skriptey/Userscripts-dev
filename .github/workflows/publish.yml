@@ -54,7 +54,7 @@ jobs:
       - name: Generate App token
         id: app-token
         if: steps.gate.outputs.ok == 'true'
-        uses: actions/create-github-app-token@v1
+        uses: actions/create-github-app-token@v3
         with:
           app-id: ${{ secrets.PUBLISHER_APP_ID }}
           private-key: ${{ secrets.PUBLISHER_APP_PRIVATE_KEY }}
@@ -63,7 +63,7 @@ jobs:
 
       - name: Checkout dev repo
         if: steps.gate.outputs.ok == 'true'
-        uses: actions/checkout@v4
+        uses: actions/checkout@v7
 
       - name: Mirror tracked tree to public repo
         if: steps.gate.outputs.ok == 'true'
