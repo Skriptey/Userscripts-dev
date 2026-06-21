@@ -133,6 +133,17 @@ prototype wrap catches any timing; fetch wrap works unless the app closured the
 global). Library album requests (`/v1/me/library/albums/l.xxx`) are deliberately NOT
 matched — we need the catalog id.
 
+**Launcher banner clearance + badge retry (v1.7.9):** `adjustLauncherForBanner()`
+raises the floating `#itam-launch` button above any full-width fixed/sticky bar
+Apple pins to the bottom (e.g. the "choose another country" locale prompt) — detected
+by hit-testing a bottom-left point (`document.elementsFromPoint(vw*0.2, vh-6)`) for a
+near-full-width bottom element; sets `style.bottom = height+12` else 16px. Run each
+`onRoute` tick + on `resize`. Separately, `placeHeaderUI` no longer GIVES UP after 30s
+of never placing — it downgrades the chatty MutationObserver to a slow 4s poll for the
+route's lifetime, so a late/awkward header still gets badges (a cause of the recurring
+"inconsistent badges" reports). If badges still miss, the `findTitleAnchor` diagnostic
+`[ITAM] header UI: no title anchor … <main> headings: …` names the layout.
+
 **When it breaks:** token location/shape change → fix `getDevToken`/
 `scrapeBundleToken`; API shape change → `fetchEntity`/`parseEntity`; badge
 placement → `injectBadges` (panel still works); MagicISRC blank/wrong →
