@@ -44,7 +44,9 @@ special: Apple redirects them to `music.apple.com`, where the script runs.
   **Apple Digital Master (“Mastered for iTunes”) badge**, and a **track table with
   ISRCs and track lengths** (plus the cover-art and Harmony actions). The panel
   **grows with the window** on wide screens and **hides the Composer column** when
-  it gets too narrow; its footer shows the running ITAM Enhancer version.
+  it gets too narrow; its footer shows the running ITAM Enhancer version. The
+  floating button **lifts above any banner Apple pins to the bottom** of the page
+  (e.g. the “choose another country” locale prompt) so it never overlaps it.
 - **One-click copy** — copy the barcode, any single ISRC (click it), **all
   ISRCs**, or the whole record **as JSON**.
 - **MagicISRC** — one click opens the album in kepstin's MagicISRC, pre-filled

@@ -17,7 +17,9 @@ covered automatically (Apple redirects them to Apple Music).
    [Violentmonkey](https://violentmonkey.github.io/), then install ITAM Enhancer.
 2. Open any Apple Music album. Format badges appear near the title, and a floating
    **ITAM ▾** button (bottom-right) opens the full details panel. No login or
-   setup required.
+   setup required. The button lifts above any banner Apple pins to the bottom of
+   the page (e.g. the “choose another country” locale prompt), and badge placement
+   keeps retrying so a slow- or awkwardly-rendered header still gets them.
 
 ## Features
 
