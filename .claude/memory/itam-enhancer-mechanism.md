@@ -118,6 +118,21 @@ inline format badges are best-effort, anchored to the heading whose text matches
 the album name (Apple's Svelte class names are volatile). SPA navigation handled
 by hooking `history.pushState/replaceState` + `popstate` + a 1.5s poll.
 
+**Library-view entity capture (v1.7.8):** on `…/library/albums` the selected album
+opens in a side detail pane while the URL stays `/library/albums` (no id), so
+`parsePage()` (URL-only) returned null → "open an album first" + no badges.
+`installEntityCapture()` passively wraps `unsafeWindow.fetch` + `XMLHttpRequest.prototype.open`
+(read-only, always calls through) to read the URL of the page's OWN catalog request
+(`CATALOG_RE` → `/v1/catalog/{cc}/{albums|songs|music-videos}/{id}`), strips the
+plural `s` → singular type, and stores `capturedEntity`. `parsePage()` falls back to
+it; `onRoute()` is re-keyed on path **+** effective entity (was path-only) and nudged
+via `queueMicrotask(onRoute)` on capture, so selecting a different library album (no
+URL change) re-injects. @run-at is `document-idle`, so the wrap installs after the
+app loads — fine because library selections fire NEW fetches after install (XHR
+prototype wrap catches any timing; fetch wrap works unless the app closured the
+global). Library album requests (`/v1/me/library/albums/l.xxx`) are deliberately NOT
+matched — we need the catalog id.
+
 **When it breaks:** token location/shape change → fix `getDevToken`/
 `scrapeBundleToken`; API shape change → `fetchEntity`/`parseEntity`; badge
 placement → `injectBadges` (panel still works); MagicISRC blank/wrong →

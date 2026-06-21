@@ -1,7 +1,7 @@
 // ==UserScript==
 // @name          ITAM Enhancer
 // @namespace     https://github.com/Skriptey/Userscripts
-// @version       1.7.7
+// @version       1.7.8
 // @description   iTunes/Apple Music Enhancer — shows audio formats (album + per-track), barcodes (UPC) and per-track ISRCs with one-click copy and a MagicISRC link (resolved via a MusicBrainz barcode lookup), adds inline album-header buttons, a Harmony cross-service lookup, cover-art download (static + animated/motion artwork), synced/word-by-word lyrics download, and per-track ISWC lookup (MusicBrainz + credits.fm) with MusicBrainz seeding — on Apple Music (music.apple.com) and Apple Music Classical (classical.music.apple.com), with a per-track Work column for classical releases.
 // @author        Skriptey
 // @license       GPL-3.0-or-later
@@ -1854,14 +1854,77 @@
   //  Section 5 — page detection
   // -------------------------------------------------------------------------
 
-  /** Parse the current Apple Music URL into { country, type, id } or null. */
+  // Entity capture — for views whose URL carries NO entity. On Apple Music *library*
+  // views (e.g. classical.music.apple.com/library/albums) the selected album opens
+  // in a detail pane while the URL stays /library/albums, so the URL alone can't
+  // identify it. We passively watch the page's OWN catalog requests (it fetches
+  // /v1/catalog/{cc}/{type}/{id} to render the album) and remember the latest, so
+  // parsePage() can fall back to it. Purely observational — every wrapper calls
+  // straight through; failures (e.g. a sandboxed unsafeWindow) just disable capture.
+  let capturedEntity = null;
+  const CATALOG_RE =
+    /\/\/amp-api\.music\.apple\.com\/v1\/catalog\/([a-z]{2})\/(albums|songs|music-videos)\/(\d+)/;
+  function noteCatalogUrl(url) {
+    try {
+      const m = typeof url === 'string' && CATALOG_RE.exec(url);
+      if (!m) return;
+      const ent = { country: m[1], type: m[2].replace(/s$/, ''), id: m[3] };
+      if (!capturedEntity || capturedEntity.id !== ent.id || capturedEntity.type !== ent.type) {
+        capturedEntity = ent;
+        console.debug(`[ITAM] captured ${ent.type} ${ent.id} (${ent.country}) from a page request`);
+        // A library detail view swaps the shown album WITHOUT changing the URL, so
+        // nudge the route handler to (re-)inject the header UI for the new entity.
+        queueMicrotask(onRoute);
+      }
+    } catch {
+      /* never let observation break the page */
+    }
+  }
+  function installEntityCapture() {
+    try {
+      const w = unsafeWindow;
+      const origFetch = w.fetch;
+      if (typeof origFetch === 'function' && !origFetch.__itam) {
+        const wrapped = function (input) {
+          try {
+            noteCatalogUrl(typeof input === 'string' ? input : input && input.url);
+          } catch {
+            /* ignore */
+          }
+          return origFetch.apply(this, arguments);
+        };
+        wrapped.__itam = true;
+        w.fetch = wrapped;
+      }
+      const proto = w.XMLHttpRequest && w.XMLHttpRequest.prototype;
+      if (proto && typeof proto.open === 'function' && !proto.open.__itam) {
+        const origOpen = proto.open;
+        const wrappedOpen = function (method, url) {
+          try {
+            noteCatalogUrl(url);
+          } catch {
+            /* ignore */
+          }
+          return origOpen.apply(this, arguments);
+        };
+        wrappedOpen.__itam = true;
+        proto.open = wrappedOpen;
+      }
+    } catch {
+      /* unsafeWindow unavailable / sandboxed — capture just won't run */
+    }
+  }
+
+  /** Parse the current Apple Music URL into { country, type, id }, falling back to
+   *  the last entity the PAGE itself fetched (for library views whose URL has no
+   *  id — see the capture above); null when neither yields a supported entity. */
   function parsePage() {
     const parts = location.pathname.split('/').filter(Boolean); // [cc, type, slug, id]
     const country = parts[0];
     const type = parts[1];
     const id = parts.reverse().find((p) => /^\d+$/.test(p)); // last numeric segment
-    if (!country || !type || !id || !SUPPORTED_TYPES.has(type)) return null;
-    return { country, type, id };
+    if (country && type && id && SUPPORTED_TYPES.has(type)) return { country, type, id };
+    return capturedEntity; // library/no-id view → whatever the page last loaded
   }
 
   // -------------------------------------------------------------------------
@@ -2587,12 +2650,17 @@
     }
   }
 
-  /** Run on initial load and on every SPA route change. */
-  let lastPath = '';
+  /** Run on initial load and on every SPA route change. Keyed on the path PLUS the
+   *  effective entity, so selecting a different album in a library detail pane —
+   *  which doesn't change the URL but does change the captured entity — still
+   *  refreshes the header UI. */
+  let lastKey = '';
   let placeStop = null;
   function onRoute() {
-    if (location.pathname === lastPath) return;
-    lastPath = location.pathname;
+    const p = parsePage();
+    const key = location.pathname + ' ' + (p ? `${p.type}:${p.id}` : '');
+    if (key === lastKey) return;
+    lastKey = key;
     // Clear stale inline UI from the previous view.
     document.querySelector('.itam-badges')?.remove();
     document.querySelector('.itam-inline-actions')?.remove();
@@ -2669,6 +2737,7 @@
   });
 
   registerMenu();
+  installEntityCapture(); // watch the page's catalog requests (library/no-id views)
   ensureLauncher();
   onRoute();
 })();
