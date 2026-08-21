@@ -6,11 +6,12 @@ install, so keep scripts readable and self-contained.
 
 ## Add a new script
 
-1. **Copy the template.** Duplicate
-   [`scripts/example-hello-world/`](scripts/example-hello-world/) to
-   `scripts/<slug>/`. The **folder name, the slug, and the `.user.js` filename
-   must all match** (e.g. `scripts/reddit-old-redirect/reddit-old-redirect.user.js`).
-   Use a short, lowercase, hyphenated slug.
+1. **Create the folder.** Add `scripts/<slug>/<slug>.user.js`. The **folder
+   name, the slug, and the `.user.js` filename must all match** (e.g.
+   `scripts/reddit-old-redirect/reddit-old-redirect.user.js`). Use a short,
+   lowercase, hyphenated slug. The quickest start is to copy the metadata block
+   from an existing script — [`scripts/discogs-enhancer/`](scripts/discogs-enhancer/)
+   is a compact one — and replace its contents.
 
 2. **Fill in the metadata block.** Required keys (CI enforces these via
    `tools/validate-metadata.mjs`):

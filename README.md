@@ -65,9 +65,9 @@ Install URLs are therefore stable:
 
 ## Contributing
 
-See [CONTRIBUTING.md](CONTRIBUTING.md). In short: copy
-[`scripts/example-hello-world/`](scripts/example-hello-world/), edit the
-metadata + code, run `npm run validate`, and open a pull request.
+See [CONTRIBUTING.md](CONTRIBUTING.md). In short: create
+`scripts/<slug>/<slug>.user.js`, fill in the metadata block, run
+`npm run check`, and open a pull request.
 
 ## Security
 
