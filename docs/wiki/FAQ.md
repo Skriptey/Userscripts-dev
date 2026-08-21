@@ -18,6 +18,20 @@ before installing; each declares its permissions in the metadata block.
 Each script's `@updateURL` points at its published copy, so your manager
 auto-updates it. The version bumps on every change.
 
+**Q. Why did the Harmony button say my GTIN contains invalid non-numeric characters?**
+Discogs stores barcodes exactly as printed on the release (spaces, hyphens, scanner
+cruft — e.g. `4 943674 060023`), but Harmony's `?gtin=` parameter only accepts a bare
+digit string. This is fixed in **Discogs Enhancer v1.0.2** (and hardened as a
+defensive measure across all six Harmony-linked scripts — Deezer, Qobuz, Spotify,
+Tidal, and ITAM Enhancer v1.7.11): the barcode/UPC is normalised to digits-only and
+length-gated to a plausible GTIN (8/12/13/14 digits) before it's sent to Harmony or
+queried against MusicBrainz. A value that isn't plausibly a GTIN after stripping (a
+catalogue number, `none`, etc.) is sent as nothing rather than junk — the Harmony
+button still opens a URL-only lookup, and MagicISRC/"submit to MusicBrainz" flows
+show an accurate "no barcode" message instead of a doomed network request. The
+panel display, **Copy barcode**, and JSON export are unaffected — they keep showing
+the barcode exactly as the source service returned it.
+
 ---
 
 ## ITAM Enhancer
