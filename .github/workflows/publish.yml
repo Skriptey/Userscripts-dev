@@ -34,6 +34,12 @@ permissions:
 jobs:
   publish:
     name: Mirror to public repo
+    # Only ever mirror main. `workflow_dispatch` above has no branch restriction
+    # and the checkout below takes the dispatched ref, so without this guard a
+    # dispatch from any branch would force-replace the whole public repo with
+    # that branch's tree — publishing unfinished work, or a script whose
+    # `.privatescript` marker only exists on main.
+    if: github.ref == 'refs/heads/main'
     runs-on: ubuntu-latest
     steps:
       # Skip cleanly (not fail) when the App credentials haven't been added yet.
