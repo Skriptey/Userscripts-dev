@@ -40,6 +40,7 @@ Userscripts/
 ├── site/                        # generated Pages output (built in CI, git-ignored)
 ├── .github/                     # workflows, issue/PR templates, Dependabot
 ├── .claude/                     # Claude context + memory (committed, portable)
+├── .OpenAI/                     # Codex context (points at .claude/; dev repo only)
 ├── LICENSE                      # GPL-3.0
 ├── SECURITY.md                  # how to report vulnerabilities
 └── CONTRIBUTING.md              # how to add a script
