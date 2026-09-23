@@ -48,19 +48,18 @@ carry on with the queue in HANDOFF §1."_
       AI-tool fallback); new `.OpenAI/` folder for Codex; `publish.yml` now also keeps
       `.OpenAI/` off the public repo; `global-rules.md` holds the device-wide rules;
       `deep-architect` helper switched from Fable to Opus (per the new model rule)
+- [x] 2026-09-23: documentation pass — CONTRIBUTING now lists every CI check; FAQ covers
+      all 9 scripts. Sweep found nothing else out of date (menus, versions, links all match)
 
 **Queue (in order)**
 
-1. [ ] **Documentation pass** — the gaps already known: `CONTRIBUTING.md` doesn't list all
-       the CI checks; `docs/wiki/FAQ.md` covers only 4 of the 9 scripts. Then a sweep of
-       every other `.md`, per-script README and in-script help text for anything stale.
-2. [ ] **Codex review (00:08)** of everything on this branch vs `main`; fix what it finds;
+1. [ ] **Codex review (00:08)** of everything on this branch vs `main`; fix what it finds;
        re-run until clean. **Not yet done for any commit on this branch** — Codex and the
        `dev-team` plugin aren't reachable from the cloud session, so it has to run from the
        owner's machine. Record the result in `.OpenAI/MEMORY.md` and here.
-3. [ ] Owner decisions in §5, then: merge `main` into this branch, open the single PR to
+2. [ ] Owner decisions in §5, then: merge `main` into this branch, open the single PR to
        `alpha`, close PR #93 as superseded.
-4. [ ] Then the ranked work in §7 (top items: timeouts that never fire, BunkrDL menu
+3. [ ] Then the ranked work in §7 (top items: timeouts that never fire, BunkrDL menu
        toggles, a check that the six copies of the barcode helper stay identical).
 
 **Commits on the working branch**
@@ -75,7 +74,10 @@ carry on with the queue in HANDOFF §1."_
 | `1e350df` | Broken `example-hello-world` links removed (closes #104)        |
 | `e596688` | GTIN normalisation across six scripts + docs (closes #101)      |
 | `601463e` | HANDOFF: issue sweep and verified findings                      |
-| _(next)_  | Working-method rules, `.OpenAI/`, this handoff refresh (#102)   |
+| `8a69de0` | `.OpenAI/` Codex folder; kept off the public mirror             |
+| `21b0cfb` | Working-method rules in `CLAUDE.md`; `global-rules.md`          |
+| `4ac3f3d` | HANDOFF refreshed for a clean restart                           |
+| `0c16996` | Docs pass: CONTRIBUTING CI table + FAQ for all 9 scripts        |
 
 **GitHub state:** open issues from this work — #101, #102, #103, #104, #94 (they close when
 the final PR merges). Only open PR: #93 (stale, targets `alpha`; see §3/§5).
@@ -206,6 +208,10 @@ Ranked proposals for the alpha cycle, each carrying file:line evidence and adver
 5. **No alpha install channel.** Every `@downloadURL` points at production Pages, and both
    `pages.yml` and `publish.yml` fire only on push to `main` — nothing built on `alpha` is ever
    hosted, so testers cannot receive alpha builds.
+
+Also noted 2026-09-23: `npm run check` passes but prints one old warning — an unused
+`clientToken` variable in `scripts/spotify-enhancer/spotify-enhancer.user.js:90`.
+Harmless; tidy it next time that script is touched (needs a `@version` bump).
 
 Also verified: the JSZip `@require` in BunkrDL and MetaIncDL is version-pinned but carries **no SRI
 hash**; `validate-metadata` checks only key _presence_, not the values the house rules promise;
