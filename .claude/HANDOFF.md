@@ -9,25 +9,59 @@ Companion documents: [`CLAUDE.md`](CLAUDE.md) (binding house rules) and
 
 ---
 
+## 0. Starting a fresh session? Read this first
+
+1. Read, in order: this file → [`CLAUDE.md`](CLAUDE.md) (house rules — the "Working
+   method" section at the end was added 2026-09-23) → [`memory/MEMORY.md`](memory/MEMORY.md).
+   Codex/other AI tools: start at [`../.OpenAI/AGENTS.md`](../.OpenAI/AGENTS.md).
+2. `git fetch origin --prune && git checkout claude/branch-merge-gtin-fix-8m2zw2 && git pull`
+3. `npm install && npm run check` — should pass clean.
+4. Pick up the **Queue** in §1, top first. Answer nothing on the owner's behalf — the
+   open questions in §5 wait for them.
+
+Suggested opening prompt for the new session:
+_"Read `.claude/HANDOFF.md`, `.claude/CLAUDE.md` and `.claude/memory/MEMORY.md`, then
+carry on with the queue in HANDOFF §1."_
+
+---
+
 ## 1. Right now
 
-|                        |                                                                     |
-| ---------------------- | ------------------------------------------------------------------- |
-| **Working branch**     | `claude/branch-merge-gtin-fix-8m2zw2` (cut from `main` @ `9fe93bb`) |
-| **Eventual PR target** | `alpha` — **see the open decision in §5**                           |
-| **Last updated**       | 2026-08-21                                                          |
+|                        |                                                                                                                                  |
+| ---------------------- | -------------------------------------------------------------------------------------------------------------------------------- |
+| **Working branch**     | `claude/branch-merge-gtin-fix-8m2zw2` (the single working branch)                                                                |
+| **Branched from**      | `main` @ `9fe93bb`. `main` has since moved to `c985c15` (2 Dependabot dev-tool bumps only — merge `main` in before the final PR) |
+| **Eventual PR target** | `alpha`, via **one** PR at the end (no PR per change) — see §5 Q2 on the stale base                                              |
+| **Last updated**       | 2026-09-23 (evening, UK)                                                                                                         |
+| **Scheduled next**     | **Codex review at 00:08** (owner-scheduled) of the whole working branch vs `main`                                                |
 
-**In flight this session**
+**Done on this branch**
 
-- [x] Branch analysis of `ci/actionlint-workflow-lint` and `chore/claude-config-recovery-2026-07-20`
-- [x] Root-caused PR #93's red CI check — reproduced with gitleaks 8.30.1
-- [x] Landed both branches' content onto the working branch (no stacked PRs)
-- [x] Fixed a public-mirror security hole found while reviewing — closes #103
-- [x] GTIN normalisation across all six Harmony-linking scripts — closes #101
-- [x] Broken `example-hello-world` doc links removed — closes #104
-- [x] Full GitHub issue sweep (42 issues, open + closed) verified against real code
-- [x] Ranked new-work proposals for the alpha cycle — 16, evidence-backed
-- [ ] Remaining documentation pass (CI list in CONTRIBUTING, FAQ coverage for 6 scripts)
+- [x] Merged in the two loose branches (actionlint CI, plugin settings) — no stacked PRs
+- [x] Closed a hole that could have published a non-`main` branch to the public repo (#103)
+- [x] Barcode (GTIN) clean-up across all six scripts that link to Harmony/MusicBrainz (#101)
+- [x] Removed broken links to a deleted example script (#104)
+- [x] Checked all 42 GitHub issues against the real code; tidied the ones that were out of date
+- [x] 16 ranked ideas for the next round of work (§7)
+- [x] 2026-09-23: new working-method rules added to `CLAUDE.md` (plain English, handoff,
+      model choice, cross-AI review, after-each-task steps, single branch, autonomy,
+      AI-tool fallback); new `.OpenAI/` folder for Codex; `publish.yml` now also keeps
+      `.OpenAI/` off the public repo; `global-rules.md` holds the device-wide rules;
+      `deep-architect` helper switched from Fable to Opus (per the new model rule)
+
+**Queue (in order)**
+
+1. [ ] **Documentation pass** — the gaps already known: `CONTRIBUTING.md` doesn't list all
+       the CI checks; `docs/wiki/FAQ.md` covers only 4 of the 9 scripts. Then a sweep of
+       every other `.md`, per-script README and in-script help text for anything stale.
+2. [ ] **Codex review (00:08)** of everything on this branch vs `main`; fix what it finds;
+       re-run until clean. **Not yet done for any commit on this branch** — Codex and the
+       `dev-team` plugin aren't reachable from the cloud session, so it has to run from the
+       owner's machine. Record the result in `.OpenAI/MEMORY.md` and here.
+3. [ ] Owner decisions in §5, then: merge `main` into this branch, open the single PR to
+       `alpha`, close PR #93 as superseded.
+4. [ ] Then the ranked work in §7 (top items: timeouts that never fire, BunkrDL menu
+       toggles, a check that the six copies of the barcode helper stay identical).
 
 **Commits on the working branch**
 
@@ -40,15 +74,11 @@ Companion documents: [`CLAUDE.md`](CLAUDE.md) (binding house rules) and
 | `1d99153` | HANDOFF progress update                                         |
 | `1e350df` | Broken `example-hello-world` links removed (closes #104)        |
 | `e596688` | GTIN normalisation across six scripts + docs (closes #101)      |
+| `601463e` | HANDOFF: issue sweep and verified findings                      |
+| _(next)_  | Working-method rules, `.OpenAI/`, this handoff refresh (#102)   |
 
-**Issues opened this session:** #101 (GTIN bug), #102 (branch/CI consolidation),
-#103 (publish.yml hole), #104 (broken docs links).
-
-**Issue sweep applied:** #13 closed completed, #16 closed not-planned, #44 body rewritten with a
-code-verified progress checklist, annotations added to #18 / #24 / #67, #94 body corrected.
-21 of 25 issues in #3–#43 and 15 of 17 in #44–#94 verified clean, no action needed.
-
----
+**GitHub state:** open issues from this work — #101, #102, #103, #104, #94 (they close when
+the final PR merges). Only open PR: #93 (stale, targets `alpha`; see §3/§5).
 
 ## 2. Branch topology
 
@@ -124,6 +154,17 @@ barcode also breaks. Fixing only the Harmony path would leave that half broken.
    `extraKnownMarketplaces` entry it is inert on a fresh clone. Adding one makes that repo's code load
    for everyone who trusts this folder — a trust-boundary expansion, and the source could not be
    verified from this environment. Needs the owner to confirm the exact repo before it is committed.
+
+6. **Branch naming vs single branch.** `CLAUDE.md` still says script work goes on
+   `script/<slug>` branches, but the new rule puts everything on one working branch. I've
+   written it so the single-branch rule wins while it's in force. Confirm, or say if
+   you'd rather the single branch itself be named/used differently.
+7. **Codex auto-load.** Codex automatically reads a file called `AGENTS.md` in the repo's
+   top folder — not one inside `.OpenAI/`. Want a tiny top-level `AGENTS.md` that just
+   says "read `.OpenAI/AGENTS.md`"? (It would also need removing from the public copy.)
+8. **Device-wide rule.** The AI-tool fallback rule can't be written to your own machines
+   from the cloud. Paste the block in [`global-rules.md`](global-rules.md) into
+   `~/.claude/CLAUDE.md` (and `~/.codex/AGENTS.md`) on each device.
 
 **Recommended branch name:** `dev` — outside the `script/…`, `chore/…`, `docs/…` prefix namespace, which
 `CLAUDE.md` reserves for short-lived single-change branches. Feature branches cut from and PR into `dev`;
