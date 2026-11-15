@@ -908,6 +908,7 @@ const CAPTURE_NAMES = [
   'noteAuthValue',
   'noteCountry',
   'captureFromFetchArgs',
+  'exportWrapper',
   'installTokenCapture',
   'maybeInstallTokenCapture',
 ];
@@ -1141,6 +1142,55 @@ test('token capture: XHR open/setRequestHeader are read-only pass-throughs; send
   const never = new XHR();
   never.setRequestHeader('Authorization', 'Bearer STOLEN-TOKEN-002');
   assert.equal(cap.getToken(), 'XHR-TOKEN-0001');
+});
+
+test('token capture: wrappers go through exportFunction when present, plain assignment otherwise', () => {
+  // Without exportFunction (Chrome etc.): the plain wrapper is assigned.
+  assert.equal(typeof globalThis.exportFunction, 'undefined');
+  const a = captureEnv();
+  const wa = fakeWindow().w;
+  const origA = wa.fetch;
+  a.installTokenCapture(wa);
+  assert.notEqual(wa.fetch, origA);
+  // With exportFunction (Firefox): fetch, open and setRequestHeader are all exported
+  // into the page window, and the exported copies are what gets assigned.
+  const calls = [];
+  globalThis.exportFunction = (fn, target) => {
+    calls.push(target);
+    const exported = function () {
+      return fn.apply(this, arguments);
+    };
+    return exported;
+  };
+  try {
+    const b = captureEnv();
+    const { w, XHR } = fakeWindow();
+    const origs = [w.fetch, XHR.prototype.open, XHR.prototype.setRequestHeader];
+    b.installTokenCapture(w);
+    assert.equal(calls.length, 3);
+    assert.ok(calls.every((t) => t === w));
+    assert.notEqual(w.fetch, origs[0]);
+    assert.notEqual(XHR.prototype.open, origs[1]);
+    assert.notEqual(XHR.prototype.setRequestHeader, origs[2]);
+    // Still works end to end, and a second install does not wrap the exported copy.
+    const exportedFetch = w.fetch;
+    b.installTokenCapture(w);
+    assert.equal(w.fetch, exportedFetch);
+    assert.equal(calls.length, 3);
+    w.fetch('https://api.tidal.com/x', { headers: { Authorization: 'Bearer EXPORTED-TOK-001' } });
+    assert.equal(b.getToken(), 'EXPORTED-TOK-001');
+    // A failing exportFunction degrades silently (nothing thrown, page untouched).
+    globalThis.exportFunction = () => {
+      throw new Error('denied');
+    };
+    const c = captureEnv();
+    const wc = fakeWindow().w;
+    const origC = wc.fetch;
+    assert.doesNotThrow(() => c.installTokenCapture(wc));
+    assert.equal(wc.fetch, origC);
+  } finally {
+    delete globalThis.exportFunction;
+  }
 });
 
 test('token capture: an XHR re-opened to another host is no longer captured', () => {

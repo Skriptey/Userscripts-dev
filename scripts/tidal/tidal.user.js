@@ -161,6 +161,11 @@
   //       per script copy; an SPA navigation never re-runs a userscript, and if the
   //       user installed a second copy of this script it would simply wrap once more,
   //       harmlessly: each layer is a read-only pass-through.)
+  //    6. FIREFOX SANDBOX. Where the manager provides `exportFunction` (Firefox
+  //       Greasemonkey/Violentmonkey/Tampermonkey), wrappers are exported into the
+  //       page before being assigned, so the page's own code may call them. No extra
+  //       @grant is declared for it (same as this repo's MetaincDL); elsewhere the
+  //       wrapper is assigned directly.
   //
   //  Also noted from the same requests: the `countryCode=XX` query value, which is
   //  the user's REAL Tidal storefront (lyrics availability depends on it).
@@ -262,6 +267,23 @@
   }
 
   /**
+   * Hand a wrapper to the page: via exportFunction(fn, w) when the userscript manager
+   * provides it (Firefox's content-script sandbox needs this so the page may call the
+   * function), else the function itself. The exported copy is registered in wrappedFns
+   * too, so reading it back later is still recognised as ours.
+   * @param {Function} fn
+   * @param {Window} w
+   * @returns {Function}
+   */
+  function exportWrapper(fn, w) {
+    let out = fn;
+    if (typeof globalThis.exportFunction === 'function') out = globalThis.exportFunction(fn, w);
+    wrappedFns.add(fn);
+    wrappedFns.add(out);
+    return out;
+  }
+
+  /**
    * Wrap the page's fetch and XMLHttpRequest so captureFromFetchArgs / noteAuthValue
    * see the player's own requests. `w` is the page window (unsafeWindow). Each
    * wrapper calls the ORIGINAL with the same `this` and arguments and returns its
@@ -282,8 +304,7 @@
           }
           return origFetch.apply(this, arguments);
         };
-        wrappedFns.add(wrapper);
-        w.fetch = wrapper;
+        w.fetch = exportWrapper(wrapper, w);
       }
     } catch {
       /* hooking failed — degrade silently */
@@ -317,10 +338,8 @@
           }
           return origSet.apply(this, arguments);
         };
-        wrappedFns.add(openWrapper);
-        wrappedFns.add(setWrapper);
-        proto.open = openWrapper;
-        proto.setRequestHeader = setWrapper;
+        proto.open = exportWrapper(openWrapper, w);
+        proto.setRequestHeader = exportWrapper(setWrapper, w);
       }
     } catch {
       /* hooking failed — degrade silently */
