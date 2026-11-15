@@ -1,8 +1,8 @@
 // ==UserScript==
 // @name          Tidal Enhancer
 // @namespace     https://github.com/Skriptey/Userscripts
-// @version       1.0.2
-// @description   Tidal Enhancer — on listen.tidal.com / tidal.com album & track pages, surfaces audio quality (Lossless / Hi-Res / Dolby Atmos / 360), the barcode (UPC) and per-track ISRCs with one-click copy and a MagicISRC link, plus full credits, a Harmony cross-service lookup, and high-resolution cover-art download. A Tidal-flavoured sibling of ITAM Enhancer.
+// @version       1.1.0
+// @description   Tidal Enhancer — on listen.tidal.com / tidal.com album & track pages, surfaces audio quality (Lossless / Hi-Res / Dolby Atmos / 360), the barcode (UPC) and per-track ISRCs with one-click copy and a MagicISRC link, plus full credits, a Harmony cross-service lookup, and high-resolution cover-art download and (opt-in, for logged-in subscribers) line-synced / plain lyrics download. A Tidal-flavoured sibling of ITAM Enhancer.
 // @author        Skriptey
 // @license       GPL-3.0-or-later
 // @match         https://listen.tidal.com/*
@@ -30,9 +30,12 @@
 //
 // ATTRIBUTION / PRIOR ART
 // -----------------------
-// Original implementation, no code copied. It's the Tidal sibling of this repo's
-// ITAM Enhancer (Apple Music) and reuses the same techniques: a body-mounted panel,
-// the MagicISRC-via-MusicBrainz-barcode flow, and the Harmony handoff.
+// Original implementation, except that the file/ZIP/LRC writers and the lyrics
+// download dropdown are copied from this repo's own ITAM Enhancer (Apple Music), same
+// licence (via the Deezer Enhancer copy). It's the Tidal sibling of ITAM Enhancer and
+// reuses the same techniques: a body-mounted panel, the MagicISRC-via-MusicBrainz-
+// barcode flow, and the Harmony handoff. The session-capture idea follows Spotify
+// Enhancer's token hook, tightened (host allow-list, read-only, memory only).
 //
 // ===========================================================================
 //  Tidal Enhancer — how it works (verified live against api.tidal.com 2026-06-17)

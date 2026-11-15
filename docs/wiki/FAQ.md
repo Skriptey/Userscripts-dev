@@ -347,9 +347,39 @@ tuning. Please report what works and what doesn't.
 ## Tidal Enhancer
 
 **Q. Do I need to log into Tidal?**
-No. It reads Tidal's public, CORS-open catalog API (`api.tidal.com/v1`) with a
-public app token, so quality badges, barcode, ISRCs, and credits all work
-logged out.
+Not for anything except lyrics. It reads Tidal's public, CORS-open catalog API
+(`api.tidal.com/v1`) with a public app token, so quality badges, barcode, ISRCs,
+and credits all work logged out. **Lyrics** need your own logged-in, subscribed
+session.
+
+**Q. How do I get lyrics from Tidal?**
+Turn on **Download Lyrics button** in the userscript menu (it is off by default),
+reload, then use **Download Lyrics ▾** on an album or track page: **Line-by-Line**
+(`.lrc`) or **Static** (`.txt`). Albums come as one ZIP. Lyrics are licensed
+content — personal use only.
+
+**Q. Why no word-by-word lyrics on Tidal?**
+Tidal only has line-level timing, so only Line-by-Line and Static are offered.
+
+**Q. The Lyrics button says "Log in to Tidal… play or open anything once".**
+The script learns your session from the Tidal player's own requests, and none has
+been seen yet. Play or open any track, then click again. If you only just switched
+the script on or updated it, reload the Tidal page once.
+
+**Q. "Tidal session refreshed. Try again in a moment."**
+Your login token had expired; the script dropped it and the player's next request
+supplies a new one. Click again.
+
+**Q. Is it safe that the script looks at Tidal's requests?**
+It only reads the Authorization header and the country code of requests to Tidal's own
+servers (a fixed list of hosts), never a request body or a response, and passes every
+call through unchanged. The token stays in memory — never saved, logged, shown or
+exported — and is only sent back to Tidal for the lyrics requests.
+
+**Q. My Arabic/Hebrew lyrics look backwards.**
+They are saved exactly as Tidal sends them. `.lrc` and `.txt` cannot mark text
+direction, so some editors show right-to-left lines left-to-right; use a viewer that
+detects direction.
 
 **Q. Where do the Lossless / Hi-Res / Atmos / 360 badges come from?**
 From Tidal's own `audioQuality`, `mediaMetadata.tags`, and `audioModes` fields
