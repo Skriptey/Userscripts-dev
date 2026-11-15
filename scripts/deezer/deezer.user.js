@@ -408,19 +408,183 @@
     toast('Downloading cover art…');
     try {
       const blob = await (await fetch(model.cover)).blob();
-      const a = el('a', {
-        href: URL.createObjectURL(blob),
-        download: `${safeName(model.artist)} - ${safeName(model.name)}_Cover.jpg`,
-      });
-      document.body.appendChild(a);
-      a.click();
-      a.remove();
-      setTimeout(() => URL.revokeObjectURL(a.href), 4000);
+      downloadBlob(blob, `${safeName(model.artist)} - ${safeName(model.name)}_Cover.jpg`);
       toast('Cover art saved ✓');
     } catch (err) {
       toast(`Cover art failed: ${err.message}`);
     }
   }
+
+  // -------------------------------------------------------------------------
+  //  Section 2b — files, ZIP and LRC writers (copied verbatim from ITAM Enhancer)
+  // -------------------------------------------------------------------------
+  //
+  //  There is no build step, so shared code is COPIED between scripts. These pieces
+  //  are kept identical to scripts/ITAMenhancer/ITAMenhancer.user.js (only the CSS
+  //  class prefix differs) so drift between the two is easy to spot. The ZIP writer
+  //  is hand-rolled on purpose: JSZip hung under strict page environments, whereas
+  //  this synchronous writer has no dependency and cannot stall.
+
+  /** Trigger a browser download of a Blob under the given filename. */
+  function downloadBlob(blob, filename) {
+    const url = URL.createObjectURL(blob);
+    const a = el('a', { href: url, download: filename });
+    document.body.appendChild(a);
+    a.click();
+    a.remove();
+    setTimeout(() => URL.revokeObjectURL(url), 4000);
+  }
+
+  // CRC-32 (IEEE) — precomputed table for the ZIP writer below.
+  const CRC_TABLE = (() => {
+    const t = new Uint32Array(256);
+    for (let n = 0; n < 256; n++) {
+      let c = n;
+      for (let k = 0; k < 8; k++) c = c & 1 ? 0xedb88320 ^ (c >>> 1) : c >>> 1;
+      t[n] = c >>> 0;
+    }
+    return t;
+  })();
+  function crc32(bytes) {
+    let c = 0xffffffff;
+    for (let i = 0; i < bytes.length; i++) c = CRC_TABLE[(c ^ bytes[i]) & 0xff] ^ (c >>> 8);
+    return (c ^ 0xffffffff) >>> 0;
+  }
+
+  /** Build a ZIP (STORE — no compression) from [{name, text}|{name, bytes}]
+   *  SYNCHRONOUSLY → Blob. We hand-roll this instead of JSZip because JSZip's
+   *  generateAsync HANGS under Apple Music's environment (it never resolves, which
+   *  made a lyrics download "zip … then time out → dozens of individual files" that
+   *  the browser then throttles). A sync writer can't hang, needs no dependency, and
+   *  STORE is ideal here (text/already-compressed media don't benefit from DEFLATE). */
+  function buildStoreZip(files) {
+    const enc = new TextEncoder();
+    const chunks = []; // body: local headers + data, in order
+    const central = []; // central-directory records, filled as we go
+    let offset = 0;
+    const u16 = (n) => [n & 0xff, (n >> 8) & 0xff];
+    const u32 = (n) => [n & 0xff, (n >> 8) & 0xff, (n >> 16) & 0xff, (n >> 24) & 0xff];
+    for (const f of files) {
+      const nameBytes = enc.encode(f.name);
+      const data = f.bytes || enc.encode(f.text || '');
+      const crc = crc32(data);
+      const size = data.length;
+      // Local file header (sig, ver 2.0, flags 0, STORE, time 0, date 1980-01-01).
+      const lfh = [
+        ...u32(0x04034b50),
+        ...u16(20),
+        ...u16(0),
+        ...u16(0),
+        ...u16(0),
+        ...u16(0x21),
+        ...u32(crc),
+        ...u32(size),
+        ...u32(size),
+        ...u16(nameBytes.length),
+        ...u16(0),
+      ];
+      chunks.push(new Uint8Array(lfh), nameBytes, data);
+      central.push({ nameBytes, crc, size, offset });
+      offset += lfh.length + nameBytes.length + size;
+    }
+    const cdStart = offset;
+    let cdSize = 0;
+    for (const e of central) {
+      const cdh = [
+        ...u32(0x02014b50),
+        ...u16(20),
+        ...u16(20),
+        ...u16(0),
+        ...u16(0),
+        ...u16(0),
+        ...u16(0x21),
+        ...u32(e.crc),
+        ...u32(e.size),
+        ...u32(e.size),
+        ...u16(e.nameBytes.length),
+        ...u16(0),
+        ...u16(0),
+        ...u16(0),
+        ...u16(0),
+        ...u32(0),
+        ...u32(e.offset),
+      ];
+      chunks.push(new Uint8Array(cdh), e.nameBytes);
+      cdSize += cdh.length + e.nameBytes.length;
+    }
+    chunks.push(
+      new Uint8Array([
+        ...u32(0x06054b50),
+        ...u16(0),
+        ...u16(0),
+        ...u16(central.length),
+        ...u16(central.length),
+        ...u32(cdSize),
+        ...u32(cdStart),
+        ...u16(0),
+      ]),
+    );
+    return new Blob(chunks, { type: 'application/zip' });
+  }
+
+  /** Run `fn(item, index)` over `items` with at most `limit` running at once,
+   *  keeping results in input order. Used for the per-track lyrics requests: a 30-track
+   *  album fired all at once is the kind of burst Deezer's network edge answers with
+   *  403/429, so only a few run side by side. `fn` should not throw (catch inside). */
+  async function pool(items, limit, fn) {
+    const results = new Array(items.length);
+    let next = 0;
+    const worker = async () => {
+      while (next < items.length) {
+        const i = next++;
+        results[i] = await fn(items[i], i);
+      }
+    };
+    await Promise.all(Array.from({ length: Math.min(limit, items.length) }, worker));
+    return results;
+  }
+
+  /** Format seconds as an LRC timestamp, e.g. secToLrc(63.48) → "[01:03.48]". */
+  function secToLrc(sec, open = '[', close = ']') {
+    sec = Math.max(0, sec || 0);
+    const mins = Math.floor(sec / 60);
+    const secs = (sec - mins * 60).toFixed(2);
+    return `${open}${String(mins).padStart(2, '0')}:${secs.padStart(5, '0')}${close}`;
+  }
+
+  // The shared lyrics model all writers below read (times in SECONDS):
+  //   { wordTimed, lineTimed, lines: [{ begin, end, text, words: [{ begin, end, text }] }] }
+  // Word texts must already carry their trailing space (Deezer's raw words have none;
+  // see parseDeezerLyrics), because lyricsToWordLrc glues word texts together.
+
+  /** Enhanced "A2" word-LRC: "[mm:ss.cc]<mm:ss.cc>word<mm:ss.cc>word…" per line.
+   *  Lines without per-word timing fall back to a line timestamp + text. */
+  function lyricsToWordLrc(parsed) {
+    return parsed.lines
+      .map((ln) =>
+        ln.words.length
+          ? secToLrc(ln.begin) + ln.words.map((w) => secToLrc(w.begin, '<', '>') + w.text).join('')
+          : secToLrc(ln.begin) + ln.text,
+      )
+      .join('\n');
+  }
+
+  /** Standard line-LRC: "[mm:ss.cc]line". */
+  function lyricsToLineLrc(parsed) {
+    return parsed.lines.map((ln) => secToLrc(ln.begin) + ln.text).join('\n');
+  }
+
+  /** Timing-stripped plain text. */
+  function lyricsToPlain(parsed) {
+    return parsed.lines.map((ln) => ln.text).join('\n');
+  }
+
+  /** "<disc> - <NN> - <title>" filename stem (track number zero-padded). */
+  function lyricsFileStem(t) {
+    return `${t.disc || 1} - ${String(t.track || 0).padStart(2, '0')} - ${safeName(t.name) || 'Untitled'}`;
+  }
+
+  const TIER_RANK = { word: 3, line: 2, static: 1 };
 
   // -------------------------------------------------------------------------
   //  Section 3 — Deezer public API
@@ -473,6 +637,8 @@
       cover: a.cover_xl || a.cover_big || '',
       credits: parseContributors(a.contributors),
       tracks: trackData.filter(Boolean).map((t) => ({
+        id: t.id,
+        duration: Number(t.duration) || 0, // seconds; used to sanity-check lyric timing
         disc: t.disk_number || 1,
         track: t.track_position || 0,
         name: t.title || '',
@@ -496,6 +662,8 @@
       credits: parseContributors(t.contributors),
       tracks: [
         {
+          id: t.id,
+          duration: Number(t.duration) || 0, // seconds; used to sanity-check lyric timing
           disc: t.disk_number || 1,
           track: t.track_position || 1,
           name: t.title || '',
@@ -533,6 +701,15 @@
       font:600 12px/1 system-ui,-apple-system,sans-serif; text-decoration:none; }
     .dze-chip:hover, .dze-btn:hover { background:#a238ff; color:#fff; border-color:#a238ff; }
     .dze-btn.accent { background:#a238ff; color:#fff; border-color:#a238ff; }
+    .dze-dd { position:relative; display:inline-block; }
+    .dze-dd-menu { display:none; position:absolute; z-index:2147483647; top:calc(100% + 4px); left:0;
+      min-width:184px; background:#16161d; color:#f2f2f7; border:1px solid #2a2a33; border-radius:10px;
+      padding:4px; box-shadow:0 12px 34px rgba(0,0,0,.5); }
+    .dze-dd.open .dze-dd-menu { display:block; }
+    .dze-dd-item { display:block; width:100%; text-align:left; background:none; border:0; color:inherit;
+      padding:7px 11px; border-radius:7px; cursor:pointer; white-space:nowrap;
+      font:13px system-ui,-apple-system,sans-serif; }
+    .dze-dd-item:hover { background:#a238ff; color:#fff; }
     .dze-overlay { position:fixed; inset:0; z-index:2147483647; background:rgba(0,0,0,.6);
       display:flex; align-items:flex-start; justify-content:center; padding:5vh 12px; }
     .dze-panel { width:760px; max-width:96vw; max-height:90vh; overflow:auto; background:#16161d;
@@ -549,6 +726,7 @@
     .dze-foot { margin-top:10px; font-size:11px; color:#777; }
     @media (prefers-color-scheme: light) {
       .dze-panel { background:#fff; color:#1a1a1a; border-color:#ddd; }
+      .dze-dd-menu { background:#fff; color:#1a1a1a; border-color:#ddd; }
       .dze-table th { background:#fff; color:#666; } .dze-table th, .dze-table td { border-bottom-color:#eee; }
       .dze-panel h3, .dze-row b, .dze-foot { color:#666; }
     }
@@ -584,6 +762,54 @@
     if (h1 && (h1.textContent || '').trim()) return h1;
     for (const h of all) if ((h.textContent || '').trim()) return h;
     return null;
+  }
+
+  /** Invoke a control's action, surfacing any error — including from a rejected
+   *  async action — as a toast, so a failed download can never be silent. */
+  function runAction(fn) {
+    try {
+      Promise.resolve(fn()).catch((err) => toast(`Failed: ${err.message}`));
+    } catch (err) {
+      toast(`Failed: ${err.message}`);
+    }
+  }
+
+  /** Generic action control: a single button when there's one option, else a
+   *  dropdown (▾) listing them. `opts` is [[label, fn], …]; returns null if empty.
+   *  `btnClass` styles the trigger for the header (`dze-chip`) or panel (`dze-btn`).
+   *  Shared by the lyrics control (and any other multi-choice action). */
+  function ddControl(btnClass, label, title, opts) {
+    if (!opts.length) return null;
+    if (opts.length === 1) {
+      return el('button', {
+        class: btnClass,
+        text: label,
+        title,
+        onclick: () => runAction(opts[0][1]),
+      });
+    }
+    const wrap = el('div', { class: 'dze-dd' });
+    const trigger = el('button', { class: btnClass, text: `${label} ▾`, title });
+    trigger.addEventListener('click', (e) => {
+      e.stopPropagation();
+      wrap.classList.toggle('open');
+    });
+    const menu = el('div', { class: 'dze-dd-menu' });
+    for (const [lbl, fn] of opts) {
+      menu.append(
+        el('button', {
+          class: 'dze-dd-item',
+          text: lbl,
+          onclick: (e) => {
+            e.stopPropagation();
+            wrap.classList.remove('open');
+            runAction(fn);
+          },
+        }),
+      );
+    }
+    wrap.append(trigger, menu);
+    return wrap;
   }
 
   function injectHeaderUI(model) {
@@ -915,6 +1141,11 @@
   hookHistory('replaceState');
   window.addEventListener('popstate', onRoute);
   setInterval(onRoute, 1500);
+
+  // Close any open dropdown (e.g. Download Lyrics) when clicking elsewhere on the page.
+  document.addEventListener('click', () => {
+    document.querySelectorAll('.dze-dd.open').forEach((d) => d.classList.remove('open'));
+  });
 
   rebuildMenu();
   ensureLauncher();
