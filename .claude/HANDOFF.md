@@ -49,9 +49,22 @@ carry on with the queue in HANDOFF §1."_
 - [x] `alpha` and `beta` were brought level with `main`, and a new `release-candidate` branch was
       created from it (all three at `2c698fe` right after the merge).
 
+**In progress: Deezer 1.1.0 (issues #116, #118) — PR #119 to `main`; Tidal parked (#117)**
+
+- Deezer: lyrics download (word-by-word, line, static; off by default; logged-out lyrics is a separate
+  off-by-default toggle with a warning), opt-in "gw-light" layer (quality badges, full credits), the
+  MusicBrainz timeout fix. Checked offline only (`npm run check`, 26 tests). **Nothing has run against
+  live Deezer — the owner must try it in a browser** (checklist in the PR).
+- **Tidal 1.1.0 (#117) is finished but NOT merged**, by the owner's choice: it is on the branch
+  `script/tidal/lyrics` (11 commits: line-synced lyrics, document-start token capture, an Opus
+  security review whose fixes are included, 52 tests in total). It needs the owner's browser testing
+  first (Chrome and Firefox; token capture is the risky part). Ship it with a later PR from that branch;
+  it will need `main` merged in and the shared test file/docs reconciled.
+- Inline Deezer title badges (plan Q7) were not built.
+
 **Queue (in order)**
 
-1. [ ] **Codex review** of the merged work vs the pre-merge `main`; fix what it finds; repeat until
+1. [ ] **Codex review** of the merged work, the Deezer PR (#119) and the parked Tidal branch; fix what it finds; repeat until
        clean. Codex and the `dev-team` plugin aren't reachable from a cloud session, so it has to
        run from the owner's machine. Record the result in `.OpenAI/MEMORY.md` and here.
 2. [ ] **#114 — MWBM intAppsAPI update checker.** Blocked on the owner: how to handle a public API
