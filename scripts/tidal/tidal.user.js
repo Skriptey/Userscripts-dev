@@ -296,6 +296,10 @@
             if (u) {
               xhrUrls.set(this, u);
               noteCountry(u);
+            } else {
+              // Re-opened to a non-allowed URL: forget the earlier allowed one so a
+              // later setRequestHeader on this XHR can never be captured.
+              xhrUrls.delete(this);
             }
           } catch {
             /* ignore */

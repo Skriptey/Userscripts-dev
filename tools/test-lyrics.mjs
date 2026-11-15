@@ -1143,6 +1143,21 @@ test('token capture: XHR open/setRequestHeader are read-only pass-throughs; send
   assert.equal(cap.getToken(), 'XHR-TOKEN-0001');
 });
 
+test('token capture: an XHR re-opened to another host is no longer captured', () => {
+  const cap = captureEnv();
+  const { w, XHR } = (() => fakeWindow())();
+  cap.installTokenCapture(w);
+  const x = new XHR();
+  x.open('GET', 'https://api.tidal.com/v1/x');
+  x.open('GET', 'https://evil.example/y'); // re-opened elsewhere
+  x.setRequestHeader('Authorization', 'Bearer REOPENED-TOKEN-1');
+  assert.equal(cap.getToken(), null);
+  // And re-opening back to Tidal works again.
+  x.open('GET', 'https://api.tidal.com/v1/z');
+  x.setRequestHeader('Authorization', 'Bearer REOPENED-TOKEN-2');
+  assert.equal(cap.getToken(), 'REOPENED-TOKEN-2');
+});
+
 test('token capture: hooking failures degrade silently', () => {
   const cap = captureEnv();
   assert.doesNotThrow(() => cap.installTokenCapture({}));
