@@ -52,6 +52,17 @@ All Claude-related documents for this repo are kept under `.claude/` and
 - `.claude/memory/` — durable memory. **Read `.claude/memory/MEMORY.md` at the
   start of a session**, and record new durable facts as `.claude/memory/<slug>.md`
   with a one-line pointer added to `MEMORY.md`.
+- `.claude/HANDOFF.md` — the live "where we are right now" document. **Read it
+  first in any new session** (after this file) and keep it current as you go —
+  see the handoff standing task below.
+- `.claude/global-rules.md` — copy of the device-wide rules (AI-tool fallback
+  etc.) the owner keeps in their personal `~/.claude/CLAUDE.md` /
+  `~/.codex/AGENTS.md` on each machine.
+
+The OpenAI/Codex equivalent lives in **`.OpenAI/`** (`AGENTS.md` context +
+`MEMORY.md` index). It points back at the files above rather than copying them,
+so there is one source of truth. Like `.claude/`, `.OpenAI/` is **stripped from
+the public mirror** by `publish.yml`.
 
 `.claude/settings.local.json` and any `*.local.json` stay git-ignored as
 machine-local. This repo is **private** and `.claude/` is **not mirrored** to the
@@ -237,3 +248,127 @@ apostrophe closes the `$'…'` early, so the remainder becomes an ordinary
 single-quoted string and every `\n` after it renders **literally** in the issue
 (this is what broke issue #9). `--body-file` avoids the quoting trap entirely;
 after creating, spot-check that the rendered body has no literal `\n`.
+
+---
+
+# Working method — owner-directed rules (added 2026-09-23)
+
+The sections below set **how** work is done in this repo. They add to the standing
+tasks above; where one seems to clash with an earlier rule, the note in that
+section says which wins. Anything still unclear is listed in `HANDOFF.md` §5 as an
+open decision for the owner.
+
+## ⭐ Standing rule — plain English, no jargon
+
+When reporting back or explaining anything to the owner — chat replies, handoff
+notes, issue and PR text — **write in plain, everyday English**. Avoid technical
+jargon, even though the owner is technical: say what happened and why it matters
+in words anyone could follow. If a technical term can't be avoided (a file name, a
+command), explain it in a few plain words the first time it appears. Short
+sentences, concrete examples, no acronym soup.
+
+## ⭐ Standing task — keep the handoff document current as you go
+
+[`.claude/HANDOFF.md`](HANDOFF.md) is the single "where are we right now" record.
+**Update it as you go — not just at the end** — so that if the session is cut off
+at any moment (crash, restart, running out of usage, switching AI tool), a brand
+new session with no chat history can read it and carry on. At minimum, after every
+finished piece of work and before any planned pause or restart, it must show:
+
+- the working branch and where it is in relation to `main` / `alpha`;
+- what's done, what's in progress, and the **ordered queue** of what's next;
+- open questions waiting on the owner;
+- anything scheduled (e.g. a planned Codex review) and what it should check.
+
+Keep it a snapshot of _now_, not a diary.
+
+## ⭐ Standing rule — how work is planned, built and checked (GIRFT)
+
+Aim: **Get It Right First Time**, while spending usage credits carefully.
+
+- **Think hard first.** Do a proper analysis and plan before changing code.
+  Workflows / multi-step agent runs may be used to plan and to do the work.
+- **Analysis and planning:** use **Opus** agents, run **one after another
+  (sequentially), not in parallel** — each builds on the last. (Owner's reasoning,
+  as of 2026-09: the latest Opus is cheaper than, and at least as good as, the
+  latest Fable for this.)
+- **Building (implementation):** use **Sonnet** or **Haiku**, whichever fits —
+  Haiku for mechanical edits, Sonnet for normal code. Use **Opus** only when the
+  change itself is genuinely complex.
+- **Plugins:** the `dev-team` plugin (see `.claude/settings.json`) may be used for
+  any of the above, and to suggest fixes, tweaks, enhancements and new features.
+
+## ⭐ Standing task — cross-AI code review until clean
+
+All code goes through a review loop using a **different AI system from the one
+that wrote it** — e.g. built with Claude Code → reviewed by **Codex**, and vice
+versa (the `dev-team` plugin can drive this). Issues the review finds are fixed,
+then the review runs **again**, repeating until it finds nothing. Record the
+outcome (clean / what was fixed) in the issue and in `HANDOFF.md`. If the other
+AI system isn't reachable from the current environment, say so plainly in the
+handoff and mark the review as **still owed** — never quietly skip it.
+
+## ⭐ Standing task — steps after every finished piece of work
+
+After each piece of work is complete, in this order (bundle steps where sensible):
+
+1. **Commit and push** it to the current **single working branch** (the one that
+   will later be merged into `alpha` — see below), as its own atomic commit.
+2. **Update its GitHub Issue(s)** — each task's issue individually (what changed,
+   why, which commit).
+3. **Update Claude memory and context** in `.claude/` (this file, `memory/`).
+4. **Update OpenAI/Codex memory and context** in `.OpenAI/`.
+5. **Update `HANDOFF.md`** so the next session can pick up instantly.
+
+## ⭐ Standing rule — one working branch, no PR stacking (current cycle)
+
+For the current cycle **all changes are committed to one working branch**, which
+will later be merged into **`alpha`** through **a single PR created at the end**.
+Do not open a PR per change, and never open PRs that build on each other. This
+tightens the "one PR for related changes" task above.
+
+- The current working branch is named in `HANDOFF.md` §1.
+- While this rule is active it takes priority over the `script/<slug>` branch
+  naming task above — individual script changes are separate **commits** (and
+  issues) on the working branch, not separate branches. (Flagged to the owner as
+  an open question in `HANDOFF.md` §5 in case both should apply.)
+
+## ⭐ Standing task — thorough documentation, including API docs where relevant
+
+When asked for a documentation pass, cover **every** `.md` file (root, `docs/`,
+`docs/wiki/`, every `scripts/<slug>/README.md`), any in-script help text (menu
+labels, tooltips, header comments), and everything in `.claude/` and `.OpenAI/`.
+
+If the project offers an **API**, keep its **OpenAPI/Swagger** description current;
+if it also has web-based parts and no Swagger UI, add a browsable Swagger UI that
+works on plain shared hosting (static files only — no Docker, no server process).
+**This repo has no API** (static userscripts + a generated static index — verified
+twice, see `HANDOFF.md`), so this currently does not apply. Re-check if that ever
+changes.
+
+## ⭐ Standing rule — autonomy, questions up front, progress tables
+
+- Work **autonomously** through the whole queue. Only stop for an **explicit
+  decision or approval** from the owner, and then say clearly — in plain English —
+  what is needed and why.
+- **Gather questions up front**, at the start of a batch of work, rather than
+  stopping repeatedly as each one comes up. After asking, carry on with every
+  queued task that doesn't depend on the answer.
+- Give **frequent progress updates** as a table of the queued tasks and the status
+  of each.
+- Feel free to **re-order or bundle** tasks to work efficiently.
+
+## ⭐ Standing rule — AI-tool fallback (also a device-wide rule)
+
+If an AI service (Claude Code, Codex, or any other — not limited to these) or one
+of its agents becomes unavailable or runs out of usage credits, **hand the work to
+another suitable AI tool** if that can be done without losing context or progress.
+This is why `HANDOFF.md` must always be up to the minute — it is the hand-over
+note. **Switch back to the main tool for the project as soon as it's available
+again**, and when you do, run a **full review** of everything done in the
+meantime. Cross-AI reviews (above) help catch differences in how each tool works,
+but don't replace that full review.
+
+The device-wide version of this rule is kept in
+[`global-rules.md`](global-rules.md) for pasting into each AI tool's personal
+settings on every machine the owner uses.

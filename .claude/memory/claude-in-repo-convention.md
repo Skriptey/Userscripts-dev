@@ -16,7 +16,12 @@ machine-local memory dir under `~/.claude/projects/...`, which does not travel):
 `.claude/settings.local.json` and any `*.local.json` stay **git-ignored**
 (machine-local).
 
-⚠️ This is a **public** repo, so `.claude/memory/` is world-readable. Keep it to
-non-sensitive project facts; never commit secrets, tokens, or private notes here.
+This repo is **private** and `.claude/` (and `.OpenAI/`) are **stripped from the
+public mirror** by `publish.yml`, so memory may hold internal project context —
+but never commit secrets, tokens or keys here.
+
+Also in `.claude/`: `HANDOFF.md` (live "where we are now" note — read first in a
+new session) and `global-rules.md` (device-wide rules to paste into personal AI
+tool settings). The Codex side lives in `.OpenAI/` and points back here.
 
 Related: [[project-setup]].
