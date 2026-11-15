@@ -177,6 +177,77 @@
       .trim();
   }
 
+  // --- Network helpers (every request has a 15 s time limit) ------------------
+
+  /** How long any network call may take before we give up on it. */
+  const REQUEST_TIMEOUT_MS = 15000;
+
+  /**
+   * Promise wrapper around GM_xmlhttpRequest that REALLY enforces a time limit.
+   *
+   * WHY THIS EXISTS: GM_xmlhttpRequest only fires `ontimeout` when the request is
+   * given a `timeout` value in milliseconds. An earlier version of this script had
+   * an `ontimeout` handler but no `timeout:` value, so a stalled MusicBrainz call
+   * could hang forever and the handler was dead code. Here `timeout` is always set,
+   * and all three failure paths (timeout, network error, abort) reject the promise.
+   * Each rejection carries `err.status` ('timeout' | 'network' | 'abort') so callers
+   * can tell them apart.
+   *
+   * @param {object} opts - the GM_xmlhttpRequest options (method, url, headers, …).
+   * @param {number} [ms] - time limit in milliseconds.
+   * @returns {Promise<object>} resolves with the GM response (any HTTP status).
+   */
+  function gmRequest(opts, ms = REQUEST_TIMEOUT_MS) {
+    const fail = (message, status) => Object.assign(new Error(message), { status });
+    return new Promise((resolve, reject) => {
+      try {
+        GM_xmlhttpRequest({
+          ...opts,
+          timeout: ms,
+          onload: resolve,
+          onerror: () => reject(fail('network error', 'network')),
+          ontimeout: () => reject(fail('timeout', 'timeout')),
+          onabort: () => reject(fail('aborted', 'abort')),
+        });
+      } catch (err) {
+        reject(err);
+      }
+    });
+  }
+
+  /**
+   * fetch() + JSON with a time limit (plain page fetch, so the browser's own
+   * cookies and CORS rules apply — used for Deezer's own hosts).
+   *
+   * fetch() has no timeout option, so an AbortController cancels it when the timer
+   * fires. The timer also covers reading the response body. Errors carry
+   * `err.status`: the HTTP status number, or 'timeout' / 'network'.
+   *
+   * @param {string} url
+   * @param {RequestInit} [init] - fetch options (method, headers, body, credentials…).
+   * @param {number} [ms] - time limit in milliseconds.
+   * @returns {Promise<any>} the parsed JSON body.
+   */
+  async function fetchJson(url, init = {}, ms = REQUEST_TIMEOUT_MS) {
+    const ctrl = new AbortController();
+    let timedOut = false;
+    const timer = setTimeout(() => {
+      timedOut = true;
+      ctrl.abort();
+    }, ms);
+    try {
+      const res = await fetch(url, { ...init, signal: ctrl.signal });
+      if (!res.ok) throw Object.assign(new Error(`HTTP ${res.status}`), { status: res.status });
+      return await res.json();
+    } catch (err) {
+      if (timedOut) throw Object.assign(new Error('timeout'), { status: 'timeout' });
+      if (err && err.status === undefined && err.name === 'TypeError') err.status = 'network';
+      throw err;
+    } finally {
+      clearTimeout(timer);
+    }
+  }
+
   // --- Harmony --------------------------------------------------------------
 
   /**
@@ -284,28 +355,22 @@
     upc = normaliseGtin(upc);
     if (!upc) return Promise.resolve(null); // no plausible GTIN → same as 'no MB match'
     const url = `${MUSICBRAINZ_BASE}/release?query=barcode:${encodeURIComponent(upc)}&fmt=json`;
-    return new Promise((resolve, reject) => {
-      GM_xmlhttpRequest({
-        method: 'GET',
-        url,
-        headers: { 'User-Agent': MB_USER_AGENT, Accept: 'application/json' },
-        onload: (res) => {
-          if (res.status < 200 || res.status >= 300)
-            return reject(new Error(`MusicBrainz HTTP ${res.status}`));
-          let data;
-          try {
-            data = JSON.parse(res.responseText);
-          } catch {
-            return reject(new Error('MusicBrainz returned non-JSON'));
-          }
-          const releases = Array.isArray(data.releases) ? data.releases : [];
-          if (!releases.length) return resolve(null);
-          const official = releases.find((r) => r.status === 'Official');
-          resolve((official || releases[0]).id || null);
-        },
-        onerror: () => reject(new Error('network error')),
-        ontimeout: () => reject(new Error('timeout')),
-      });
+    return gmRequest({
+      method: 'GET',
+      url,
+      headers: { 'User-Agent': MB_USER_AGENT, Accept: 'application/json' },
+    }).then((res) => {
+      if (res.status < 200 || res.status >= 300) throw new Error(`MusicBrainz HTTP ${res.status}`);
+      let data;
+      try {
+        data = JSON.parse(res.responseText);
+      } catch {
+        throw new Error('MusicBrainz returned non-JSON');
+      }
+      const releases = Array.isArray(data.releases) ? data.releases : [];
+      if (!releases.length) return null;
+      const official = releases.find((r) => r.status === 'Official');
+      return (official || releases[0]).id || null;
     });
   }
   function buildMagicIsrcUrl(mbid, isrcs) {
@@ -364,8 +429,7 @@
   /** GET a Deezer API path → parsed JSON (plain fetch; api.deezer.com is CORS-open
    *  for the deezer.com origin). Deezer signals errors in the body, not the status. */
   async function apiGet(path) {
-    const res = await fetch(`${API}${path}`);
-    const data = await res.json();
+    const data = await fetchJson(`${API}${path}`);
     if (data && data.error) throw new Error(data.error.message || 'Deezer API error');
     return data;
   }
