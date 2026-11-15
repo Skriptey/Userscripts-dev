@@ -902,6 +902,7 @@ const CAPTURE_NAMES = [
   'capturedCountry',
   'wrappedFns',
   'xhrUrls',
+  'requestUrlText',
   'allowedTidalUrl',
   'readHeader',
   'noteAuthValue',
@@ -924,7 +925,6 @@ function captureEnv(extra = {}) {
     {
       location: { href: 'https://listen.tidal.com/browse/album/1' },
       URL,
-      Headers,
       WeakSet,
       WeakMap,
       GM_getValue: () => true,
@@ -1010,6 +1010,41 @@ test('token capture: skipped unless Download Lyrics is on at document-start', ()
   // The start-up line goes through the gate, never straight to installTokenCapture.
   assert.match(TIDAL_SRC, /^ {2}maybeInstallTokenCapture\(/m);
   assert.ok(!/^ {2}installTokenCapture\(/m.test(TIDAL_SRC));
+});
+
+test('token capture: non-string / non-URL inputs are never captured; Headers are duck-typed', () => {
+  const cap = captureEnv(); // note: no Headers class is provided to the code
+  const { w } = fakeWindow();
+  cap.installTokenCapture(w);
+  const auth = { headers: { Authorization: 'Bearer BOGUS-INPUT-0001' } };
+  const weird = [
+    {}, // would stringify to "[object Object]"
+    { toString: () => 'https://api.tidal.com/x?countryCode=FR' },
+    { url: 42 },
+    undefined,
+    null,
+    42,
+    '',
+    ['https://api.tidal.com/x'],
+  ];
+  for (const input of weird) {
+    w.fetch(input, auth);
+    assert.equal(cap.getToken(), null, `captured for input ${String(input)}`);
+    assert.equal(cap.getCountry(), null);
+  }
+  assert.equal(cap.allowedTidalUrl(undefined), null);
+  assert.equal(cap.allowedTidalUrl({ toString: () => 'https://api.tidal.com/x' }), null);
+  assert.equal(cap.allowedTidalUrl(''), null);
+  // URL-like objects from another window (no instanceof) still work.
+  w.fetch({ href: 'https://api.tidal.com/v1/x?countryCode=SE' }, auth);
+  assert.equal(cap.getToken(), 'BOGUS-INPUT-0001');
+  assert.equal(cap.getCountry(), 'SE');
+  // A Headers-like object from "another window": only .get exists, not our Headers class.
+  const foreign = { get: (k) => (k === 'authorization' ? 'Bearer FOREIGN-HDRS-001' : null) };
+  w.fetch('https://api.tidal.com/y', { headers: foreign });
+  assert.equal(cap.getToken(), 'FOREIGN-HDRS-001');
+  const codeOnly = TIDAL_LINES.filter((l) => !/^\s*(\/\/|\*|\/\*)/.test(l)).join('\n');
+  assert.ok(!/instanceof (URL|Headers)/.test(codeOnly), 'no cross-window-fragile instanceof');
 });
 
 test('token capture: handles Headers objects, pair arrays, Request inputs and ignores non-Bearer', () => {

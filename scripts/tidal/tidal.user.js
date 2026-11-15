@@ -179,26 +179,47 @@
   const xhrUrls = new WeakMap(); // XHR instance -> allow-listed URL it was opened with
 
   /**
+   * Turn a fetch()/XHR "URL-ish" argument into text WITHOUT guessing: a string is used
+   * as is; a URL-like object (a Request has a string `.url`, a URL has a string
+   * `.href`, which also works across windows) gives that string; anything else
+   * (undefined, a number, a plain object whose toString would give "[object Object]")
+   * gives null so it can never turn into a bogus https://listen.tidal.com/... address.
+   * @param {*} x
+   * @returns {string|null}
+   */
+  function requestUrlText(x) {
+    if (typeof x === 'string') return x;
+    if (x && typeof x === 'object') {
+      if (typeof x.url === 'string') return x.url;
+      if (typeof x.href === 'string') return x.href;
+    }
+    return null;
+  }
+
+  /**
    * Decide whether `url` points at an allow-listed Tidal host.
-   * @param {string|URL} url - absolute or relative request URL.
+   * @param {string} url - absolute or relative request URL; non-strings and the empty
+   *   string are rejected.
    * @param {Set<string>} [hosts] - the allow-list to test against.
    * @returns {URL|null} the parsed URL when it is https on an allowed host, else null.
    */
   function allowedTidalUrl(url, hosts = TOKEN_HOSTS) {
+    if (typeof url !== 'string' || !url) return null;
     try {
-      const u = new URL(String(url), location.href);
+      const u = new URL(url, location.href);
       return u.protocol === 'https:' && hosts.has(u.hostname.toLowerCase()) ? u : null;
     } catch {
       return null;
     }
   }
 
-  /** Read one header (case-insensitive) from a Headers object, an array of pairs or
+  /** Read one header (case-insensitive) from a Headers-like object, an array of pairs or
    *  a plain object. Returns null when absent. Never throws. */
   function readHeader(headers, key) {
     try {
       if (!headers) return null;
-      if (typeof Headers !== 'undefined' && headers instanceof Headers) return headers.get(key);
+      // Headers object (duck-typed: `instanceof Headers` fails for another window's class)
+      if (typeof headers.get === 'function') return headers.get(key);
       if (Array.isArray(headers)) {
         const e = headers.find((p) => p && String(p[0]).toLowerCase() === key);
         return e ? e[1] : null;
@@ -226,11 +247,10 @@
 
   /**
    * Inspect one fetch() call's ARGUMENTS (never its body or response). Reads only
-   * `input.url` / the URL string, `init.headers` and `input.headers`.
+   * `input.url` (or `.href`) / the URL string, `init.headers` and `input.headers`.
    */
   function captureFromFetchArgs(input, init) {
-    const raw = typeof input === 'string' || input instanceof URL ? input : input && input.url;
-    const u = allowedTidalUrl(raw);
+    const u = allowedTidalUrl(requestUrlText(input));
     if (!u) return;
     noteCountry(u);
     const headers = init && init.headers !== undefined ? init.headers : input && input.headers;
@@ -272,7 +292,7 @@
       if (!wrappedFns.has(origOpen)) {
         const openWrapper = function (method, url) {
           try {
-            const u = allowedTidalUrl(url);
+            const u = allowedTidalUrl(requestUrlText(url));
             if (u) {
               xhrUrls.set(this, u);
               noteCountry(u);
