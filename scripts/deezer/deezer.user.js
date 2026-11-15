@@ -1446,10 +1446,22 @@
     setTimeout(() => box.remove(), 25000);
   }
 
+  /** Does it make sense to offer lyrics for this release? When the gw-light layer
+   *  supplied LYRICS_ID flags (t.hasLyrics true/false), offer lyrics only if at least
+   *  one track has them. Without that data (gw-light off or failed) always offer —
+   *  the download itself skips tracks that turn out to have none. The flag is an
+   *  inference (LYRICS_ID 0/absent = no lyrics), so it only hides the BUTTON; it
+   *  never filters which tracks are requested. */
+  function lyricsOffered(model) {
+    const flags = model.tracks.filter((t) => t.hasLyrics !== undefined);
+    if (!model.gw || !flags.length) return true;
+    return flags.some((t) => t.hasLyrics);
+  }
+
   /** Build the "Download Lyrics" dropdown (Word-by-Word / Line-by-Line / Static).
-   *  Returns null when the feature is switched off. */
+   *  Returns null when the feature is switched off or the release has no lyrics. */
   function lyricsControl(model, btnClass) {
-    if (!settings.downloadLyrics) return null;
+    if (!settings.downloadLyrics || !lyricsOffered(model)) return null;
     const opts = [
       ['Word-by-Word Lyrics', () => downloadLyrics(model, 'word')],
       ['Line-by-Line Lyrics', () => downloadLyrics(model, 'line')],
