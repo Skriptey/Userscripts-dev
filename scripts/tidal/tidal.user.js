@@ -156,8 +156,11 @@
   //       the menu takes effect after a page reload.
   //    4. QUIET FAILURE. If hooking fails (a locked-down browser, an unexpected
   //       sandbox), nothing breaks; lyrics then just report "no session captured".
-  //    5. NO DOUBLE WRAPPING. Each wrapper is registered in a WeakSet, so a second
-  //       install (or an SPA reload of the script) cannot wrap the wrapper again.
+  //    5. NO DOUBLE WRAPPING. Each wrapper is registered in a WeakSet, so installing
+  //       twice from THIS script copy cannot wrap our own wrapper again. (The set is
+  //       per script copy; an SPA navigation never re-runs a userscript, and if the
+  //       user installed a second copy of this script it would simply wrap once more,
+  //       harmlessly: each layer is a read-only pass-through.)
   //
   //  Also noted from the same requests: the `countryCode=XX` query value, which is
   //  the user's REAL Tidal storefront (lyrics availability depends on it).
