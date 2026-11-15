@@ -17,7 +17,7 @@
 // @grant         GM_setValue
 // @grant         GM_notification
 // @grant         GM_info
-// @connect        musicbrainz.org
+// @connect       musicbrainz.org
 // @icon          https://tidal.com/favicon.ico
 // @homepageURL   https://github.com/Skriptey/Userscripts/tree/main/scripts/tidal
 // @supportURL    https://github.com/Skriptey/Userscripts/issues
@@ -230,6 +230,77 @@
     return `${COVER_BASE}/${String(cover).replace(/-/g, '/')}/${size}x${size}.jpg`;
   }
 
+  // --- Network helpers (every request has a 15 s time limit) ------------------
+
+  /** How long any network call may take before we give up on it. */
+  const REQUEST_TIMEOUT_MS = 15000;
+
+  /**
+   * Promise wrapper around GM_xmlhttpRequest that REALLY enforces a time limit.
+   *
+   * WHY THIS EXISTS: GM_xmlhttpRequest only fires `ontimeout` when the request is
+   * given a `timeout` value in milliseconds. An earlier version of this script had
+   * an `ontimeout` handler but no `timeout:` value, so a stalled MusicBrainz call
+   * could hang forever and the handler was dead code. Here `timeout` is always set,
+   * and all three failure paths (timeout, network error, abort) reject the promise.
+   * Each rejection carries `err.status` ('timeout' | 'network' | 'abort') so callers
+   * can tell them apart.
+   *
+   * @param {object} opts - the GM_xmlhttpRequest options (method, url, headers, …).
+   * @param {number} [ms] - time limit in milliseconds.
+   * @returns {Promise<object>} resolves with the GM response (any HTTP status).
+   */
+  function gmRequest(opts, ms = REQUEST_TIMEOUT_MS) {
+    const fail = (message, status) => Object.assign(new Error(message), { status });
+    return new Promise((resolve, reject) => {
+      try {
+        GM_xmlhttpRequest({
+          ...opts,
+          timeout: ms,
+          onload: resolve,
+          onerror: () => reject(fail('network error', 'network')),
+          ontimeout: () => reject(fail('timeout', 'timeout')),
+          onabort: () => reject(fail('aborted', 'abort')),
+        });
+      } catch (err) {
+        reject(err);
+      }
+    });
+  }
+
+  /**
+   * fetch() + JSON with a time limit (plain page fetch, so the browser's own
+   * cookies and CORS rules apply — used for Tidal's own hosts).
+   *
+   * fetch() has no timeout option, so an AbortController cancels it when the timer
+   * fires. The timer also covers reading the response body. Errors carry
+   * `err.status`: the HTTP status number, or 'timeout' / 'network'.
+   *
+   * @param {string} url
+   * @param {RequestInit} [init] - fetch options (method, headers, body, credentials…).
+   * @param {number} [ms] - time limit in milliseconds.
+   * @returns {Promise<any>} the parsed JSON body.
+   */
+  async function fetchJson(url, init = {}, ms = REQUEST_TIMEOUT_MS) {
+    const ctrl = new AbortController();
+    let timedOut = false;
+    const timer = setTimeout(() => {
+      timedOut = true;
+      ctrl.abort();
+    }, ms);
+    try {
+      const res = await fetch(url, { ...init, signal: ctrl.signal });
+      if (!res.ok) throw Object.assign(new Error(`HTTP ${res.status}`), { status: res.status });
+      return await res.json();
+    } catch (err) {
+      if (timedOut) throw Object.assign(new Error('timeout'), { status: 'timeout' });
+      if (err && err.status === undefined && err.name === 'TypeError') err.status = 'network';
+      throw err;
+    } finally {
+      clearTimeout(timer);
+    }
+  }
+
   // --- Harmony --------------------------------------------------------------
 
   /**
@@ -342,28 +413,22 @@
     upc = normaliseGtin(upc);
     if (!upc) return Promise.resolve(null); // no plausible GTIN → same as 'no MB match'
     const url = `${MUSICBRAINZ_BASE}/release?query=barcode:${encodeURIComponent(upc)}&fmt=json`;
-    return new Promise((resolve, reject) => {
-      GM_xmlhttpRequest({
-        method: 'GET',
-        url,
-        headers: { 'User-Agent': MB_USER_AGENT, Accept: 'application/json' },
-        onload: (res) => {
-          if (res.status < 200 || res.status >= 300)
-            return reject(new Error(`MusicBrainz HTTP ${res.status}`));
-          let data;
-          try {
-            data = JSON.parse(res.responseText);
-          } catch {
-            return reject(new Error('MusicBrainz returned non-JSON'));
-          }
-          const releases = Array.isArray(data.releases) ? data.releases : [];
-          if (!releases.length) return resolve(null);
-          const official = releases.find((r) => r.status === 'Official');
-          resolve((official || releases[0]).id || null);
-        },
-        onerror: () => reject(new Error('network error')),
-        ontimeout: () => reject(new Error('timeout')),
-      });
+    return gmRequest({
+      method: 'GET',
+      url,
+      headers: { 'User-Agent': MB_USER_AGENT, Accept: 'application/json' },
+    }).then((res) => {
+      if (res.status < 200 || res.status >= 300) throw new Error(`MusicBrainz HTTP ${res.status}`);
+      let data;
+      try {
+        data = JSON.parse(res.responseText);
+      } catch {
+        throw new Error('MusicBrainz returned non-JSON');
+      }
+      const releases = Array.isArray(data.releases) ? data.releases : [];
+      if (!releases.length) return null;
+      const official = releases.find((r) => r.status === 'Official');
+      return (official || releases[0]).id || null;
     });
   }
   function buildMagicIsrcUrl(mbid, isrcs) {
@@ -402,18 +467,168 @@
     toast('Downloading cover art…');
     try {
       const blob = await (await fetch(url)).blob();
-      const a = el('a', {
-        href: URL.createObjectURL(blob),
-        download: `${safeName(model.artist)} - ${safeName(model.name)}_Cover.jpg`,
-      });
-      document.body.appendChild(a);
-      a.click();
-      a.remove();
-      setTimeout(() => URL.revokeObjectURL(a.href), 4000);
+      downloadBlob(blob, `${safeName(model.artist)} - ${safeName(model.name)}_Cover.jpg`);
       toast('Cover art saved ✓');
     } catch (err) {
       toast(`Cover art failed: ${err.message}`);
     }
+  }
+
+  // -------------------------------------------------------------------------
+  //  Section 2b — files, ZIP and LRC writers (copied verbatim from ITAM Enhancer)
+  // -------------------------------------------------------------------------
+  //
+  //  There is no build step, so shared code is COPIED between scripts. These pieces
+  //  are kept identical to scripts/ITAMenhancer/ITAMenhancer.user.js (only the CSS
+  //  class prefix differs) so drift between the two is easy to spot. The ZIP writer
+  //  is hand-rolled on purpose: JSZip hung under strict page environments, whereas
+  //  this synchronous writer has no dependency and cannot stall.
+
+  /** Trigger a browser download of a Blob under the given filename. */
+  function downloadBlob(blob, filename) {
+    const url = URL.createObjectURL(blob);
+    const a = el('a', { href: url, download: filename });
+    document.body.appendChild(a);
+    a.click();
+    a.remove();
+    setTimeout(() => URL.revokeObjectURL(url), 4000);
+  }
+
+  // CRC-32 (IEEE) — precomputed table for the ZIP writer below.
+  const CRC_TABLE = (() => {
+    const t = new Uint32Array(256);
+    for (let n = 0; n < 256; n++) {
+      let c = n;
+      for (let k = 0; k < 8; k++) c = c & 1 ? 0xedb88320 ^ (c >>> 1) : c >>> 1;
+      t[n] = c >>> 0;
+    }
+    return t;
+  })();
+  function crc32(bytes) {
+    let c = 0xffffffff;
+    for (let i = 0; i < bytes.length; i++) c = CRC_TABLE[(c ^ bytes[i]) & 0xff] ^ (c >>> 8);
+    return (c ^ 0xffffffff) >>> 0;
+  }
+
+  /** Build a ZIP (STORE — no compression) from [{name, text}|{name, bytes}]
+   *  SYNCHRONOUSLY → Blob. We hand-roll this instead of JSZip because JSZip's
+   *  generateAsync HANGS under Apple Music's environment (it never resolves, which
+   *  made a lyrics download "zip … then time out → dozens of individual files" that
+   *  the browser then throttles). A sync writer can't hang, needs no dependency, and
+   *  STORE is ideal here (text/already-compressed media don't benefit from DEFLATE). */
+  function buildStoreZip(files) {
+    const enc = new TextEncoder();
+    const chunks = []; // body: local headers + data, in order
+    const central = []; // central-directory records, filled as we go
+    let offset = 0;
+    const u16 = (n) => [n & 0xff, (n >> 8) & 0xff];
+    const u32 = (n) => [n & 0xff, (n >> 8) & 0xff, (n >> 16) & 0xff, (n >> 24) & 0xff];
+    for (const f of files) {
+      const nameBytes = enc.encode(f.name);
+      const data = f.bytes || enc.encode(f.text || '');
+      const crc = crc32(data);
+      const size = data.length;
+      // Local file header (sig, ver 2.0, flags 0, STORE, time 0, date 1980-01-01).
+      const lfh = [
+        ...u32(0x04034b50),
+        ...u16(20),
+        ...u16(0),
+        ...u16(0),
+        ...u16(0),
+        ...u16(0x21),
+        ...u32(crc),
+        ...u32(size),
+        ...u32(size),
+        ...u16(nameBytes.length),
+        ...u16(0),
+      ];
+      chunks.push(new Uint8Array(lfh), nameBytes, data);
+      central.push({ nameBytes, crc, size, offset });
+      offset += lfh.length + nameBytes.length + size;
+    }
+    const cdStart = offset;
+    let cdSize = 0;
+    for (const e of central) {
+      const cdh = [
+        ...u32(0x02014b50),
+        ...u16(20),
+        ...u16(20),
+        ...u16(0),
+        ...u16(0),
+        ...u16(0),
+        ...u16(0x21),
+        ...u32(e.crc),
+        ...u32(e.size),
+        ...u32(e.size),
+        ...u16(e.nameBytes.length),
+        ...u16(0),
+        ...u16(0),
+        ...u16(0),
+        ...u16(0),
+        ...u32(0),
+        ...u32(e.offset),
+      ];
+      chunks.push(new Uint8Array(cdh), e.nameBytes);
+      cdSize += cdh.length + e.nameBytes.length;
+    }
+    chunks.push(
+      new Uint8Array([
+        ...u32(0x06054b50),
+        ...u16(0),
+        ...u16(0),
+        ...u16(central.length),
+        ...u16(central.length),
+        ...u32(cdSize),
+        ...u32(cdStart),
+        ...u16(0),
+      ]),
+    );
+    return new Blob(chunks, { type: 'application/zip' });
+  }
+
+  /** Run `fn(item, index)` over `items` with at most `limit` running at once,
+   *  keeping results in input order. Used for the per-track lyrics requests: a 30-track
+   *  album fired all at once is the kind of burst a streaming service's network edge may answer with
+   *  403/429, so only a few run side by side. `fn` should not throw (catch inside). */
+  async function pool(items, limit, fn) {
+    const results = new Array(items.length);
+    let next = 0;
+    const worker = async () => {
+      while (next < items.length) {
+        const i = next++;
+        results[i] = await fn(items[i], i);
+      }
+    };
+    await Promise.all(Array.from({ length: Math.min(limit, items.length) }, worker));
+    return results;
+  }
+
+  /** Format seconds as an LRC timestamp, e.g. secToLrc(63.48) → "[01:03.48]". */
+  function secToLrc(sec, open = '[', close = ']') {
+    sec = Math.max(0, sec || 0);
+    const mins = Math.floor(sec / 60);
+    const secs = (sec - mins * 60).toFixed(2);
+    return `${open}${String(mins).padStart(2, '0')}:${secs.padStart(5, '0')}${close}`;
+  }
+
+  // The shared lyrics model the writers below read (times in SECONDS):
+  //   { wordTimed, lineTimed, lines: [{ begin, end, text, words: [] }] }
+  // Tidal has no word timing, so `words` is always empty and only the line-LRC and
+  // plain-text writers are copied here (ITAM's word-LRC writer is not needed).
+
+  /** Standard line-LRC: "[mm:ss.cc]line". */
+  function lyricsToLineLrc(parsed) {
+    return parsed.lines.map((ln) => secToLrc(ln.begin) + ln.text).join('\n');
+  }
+
+  /** Timing-stripped plain text. */
+  function lyricsToPlain(parsed) {
+    return parsed.lines.map((ln) => ln.text).join('\n');
+  }
+
+  /** "<disc> - <NN> - <title>" filename stem (track number zero-padded). */
+  function lyricsFileStem(t) {
+    return `${t.disc || 1} - ${String(t.track || 0).padStart(2, '0')} - ${safeName(t.name) || 'Untitled'}`;
   }
 
   // -------------------------------------------------------------------------
