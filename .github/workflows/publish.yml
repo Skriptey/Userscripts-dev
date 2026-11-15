@@ -10,7 +10,7 @@
 #
 # Differences applied to the public mirror:
 #   - .github/CODEOWNERS is rewritten to drop non-public org members
-#   - dev-only paths are removed (this workflow, Dependabot config, .claude/)
+#   - dev-only paths are removed (this workflow, Dependabot config, .claude/, .OpenAI/)
 #   - any script folder carrying a .privatescript marker is stripped
 #
 # Setup (one time): create a GitHub App (Contents: write) installed on the
@@ -34,6 +34,12 @@ permissions:
 jobs:
   publish:
     name: Mirror to public repo
+    # Only ever mirror main. `workflow_dispatch` above has no branch restriction
+    # and the checkout below takes the dispatched ref, so without this guard a
+    # dispatch from any branch would force-replace the whole public repo with
+    # that branch's tree — publishing unfinished work, or a script whose
+    # `.privatescript` marker only exists on main.
+    if: github.ref == 'refs/heads/main'
     runs-on: ubuntu-latest
     steps:
       # Skip cleanly (not fail) when the App credentials haven't been added yet.
@@ -83,6 +89,8 @@ jobs:
           rm -f /tmp/devtree/.github/dependabot.yml
           # .claude/ is private dev context (house rules + memory) — never public.
           rm -rf /tmp/devtree/.claude
+          # .OpenAI/ is the Codex equivalent of .claude/ — equally private.
+          rm -rf /tmp/devtree/.OpenAI
           # Private scripts: any scripts/<slug>/ carrying a `.privatescript`
           # marker is removed entirely, so it never ships to the public repo
           # (it lives only in this private dev repo).
