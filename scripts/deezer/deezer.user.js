@@ -2,7 +2,7 @@
 // @name          Deezer Enhancer
 // @namespace     https://github.com/Skriptey/Userscripts
 // @version       1.0.2
-// @description   Deezer Enhancer — on deezer.com album & track pages, surfaces the barcode (UPC) and per-track ISRCs with one-click copy and a MagicISRC link, plus label/release info, contributors, a Harmony cross-service lookup, and high-resolution cover-art download. A Deezer-flavoured sibling of ITAM Enhancer (public no-auth API).
+// @description   Deezer Enhancer — on deezer.com album & track pages, surfaces the barcode (UPC) and per-track ISRCs with one-click copy and a MagicISRC link, plus label/release info, contributors, a Harmony cross-service lookup, high-resolution cover-art download and (opt-in) lyrics download. Optional internal-data layer adds lossless badges and full credits. A Deezer-flavoured sibling of ITAM Enhancer.
 // @author        Skriptey
 // @license       GPL-3.0-or-later
 // @match         https://www.deezer.com/*
@@ -58,10 +58,31 @@
 //      since Deezer's API usually returns clean digits, but the helper is shared
 //      verbatim with the sibling scripts that do see human-formatted barcodes.
 //
-//  SCOPE: the catalog data above uses only the public API. Audio-quality/lossless
-//  flags (gw-light `FILESIZE_FLAC`) live on Deezer's INTERNAL endpoints and are a
-//  planned follow-up; the public `contributors` are mainly performers, not full
-//  songwriter credits.
+//  SCOPE: the catalog data above uses only the public API, whose `contributors`
+//  are mainly performers, not full songwriter credits. Lossless/quality flags and
+//  full credits live on Deezer's INTERNAL API — see LAYER 2 below (opt-in).
+//
+//  LAYER 2 — gw-light, Deezer's internal website API (OFF by default)
+//  ---------------------------------------------------------------------------
+//  Menu toggle "Deezer internal data (gw-light, needs login)". It is INTERNAL AND
+//  UNDOCUMENTED, so it may change or break without warning; the script then quietly
+//  falls back to the public data. It is opt-in, uses only the user's OWN session
+//  (same-origin page fetch to www.deezer.com/ajax/gw-light.php, cookies travel
+//  automatically), and is READ-ONLY: gwCall refuses any method not on the fixed
+//  GW_METHODS allow-list (getUserData, song.getListByAlbum, song.getData), so a
+//  later edit cannot accidentally call something that changes the account.
+//    • WHAT IT ADDS — per-track format flags (FLAC / MP3 320 / MP3 128 / 360 RA from
+//      the FILESIZE_* fields, shown as badges; premium sizes read 0 when logged out
+//      or free, which shows a muted "log in to see quality" badge instead of a wrong
+//      "MP3 only"), full credits from SNG_CONTRIBUTORS (songwriters, producers…),
+//      and LYRICS_ID (hides the Download Lyrics button when no track has lyrics).
+//    • NEVER TOUCHES STREAMING DATA — pickGwSong copies NAMED fields from a fixed
+//      list; it never copies the song object, so TRACK_TOKEN, MD5_ORIGIN, MEDIA*,
+//      RIGHTS and anything from USER are dropped. The CSRF `checkForm` token is kept
+//      in memory only; `results` are never logged (only error KEYS are).
+//    • ONE retry on an invalid-token reply, then give up; any failure leaves the
+//      public data untouched. Sub-toggles: "Lossless / quality badges" and "Full
+//      credits" (both on once the layer is enabled).
 //
 //  LYRICS — how it works (off by default; menu toggle "Download Lyrics button")
 //  ---------------------------------------------------------------------------
@@ -137,6 +158,9 @@
     downloadLyrics: false, // FEATURE: Download Lyrics dropdown (OFF by default — opt in)
     lyricsAnonymous: false, // FEATURE: logged-out lyrics via Deezer's anonymous token (unofficial, OFF)
     lyricsRawJson: false, // FEATURE: Word-by-Word also saves the raw word-timing .json (OFF)
+    gwEnrich: false, // FEATURE (master): Deezer internal "gw-light" data layer — OFF, opt-in
+    gwLossless: true, // FEATURE: lossless/quality badges (only acts when gwEnrich is on)
+    gwCredits: true, // FEATURE: full songwriter/producer credits (only acts when gwEnrich is on)
   };
   const settings = loadSettings();
 
@@ -632,6 +656,9 @@
 
   async function fetchEntity(page) {
     if (entityCache.has(page.id)) return entityCache.get(page.id);
+    // gw-light (opt-in) runs IN PARALLEL with the public calls, so a slow internal
+    // API cannot delay the public data; its failure just means "no extra data".
+    const gwPromise = settings.gwEnrich ? gwSongsFor(page) : Promise.resolve(null);
     let model;
     if (page.type === 'album') {
       const a = await apiGet(`/album/${page.id}`);
@@ -639,6 +666,14 @@
       model = parseAlbum(a, (tracks && tracks.data) || []);
     } else {
       model = parseTrack(await apiGet(`/track/${page.id}`));
+    }
+    const songs = await gwPromise;
+    if (songs && songs.length) {
+      try {
+        mergeGw(model, songs);
+      } catch (err) {
+        console.log(`[Deezer] gw-light merge skipped (${err.message}); public data only`);
+      }
     }
     entityCache.set(page.id, model);
     return model;
@@ -1040,6 +1075,196 @@
   }
 
   // -------------------------------------------------------------------------
+  //  Section 3c — Deezer gw-light (internal website API, opt-in, read-only)
+  // -------------------------------------------------------------------------
+
+  const GW_URL = 'https://www.deezer.com/ajax/gw-light.php';
+
+  /** The ONLY gw-light methods this script may call — all read-only. gwCall refuses
+   *  anything else, so a later edit cannot make a call that changes the account. */
+  const GW_METHODS = new Set(['deezer.getUserData', 'song.getListByAlbum', 'song.getData']);
+
+  // The CSRF token ("checkForm"). Memory only — never persisted, never logged.
+  let gwToken = null;
+  let gwTokenInflight = null;
+
+  /** Human labels for the SNG_CONTRIBUTORS role keys we know. Unknown keys are shown
+   *  as Title Case (see gwRoleLabel). */
+  const GW_ROLE_LABELS = {
+    main_artist: 'Main artist',
+    featuring: 'Featuring',
+    author: 'Lyricist',
+    composer: 'Composer',
+    producer: 'Producer',
+    mixer: 'Mixer',
+    engineer: 'Engineer',
+    'music publisher': 'Music publisher',
+    publisher: 'Publisher',
+  };
+  function gwRoleLabel(role) {
+    if (GW_ROLE_LABELS[role]) return GW_ROLE_LABELS[role];
+    return String(role)
+      .replace(/[_-]+/g, ' ')
+      .replace(/\b\w/g, (c) => c.toUpperCase());
+  }
+
+  /** The key names in a gw-light `error` field ([] / {} means no error). Only the
+   *  KEYS are used (they are short codes like GATEWAY_ERROR), never the values. */
+  function gwErrorKeys(body) {
+    const e = body && body.error;
+    if (Array.isArray(e)) return e.length ? ['error'] : [];
+    if (e && typeof e === 'object') return Object.keys(e);
+    return [];
+  }
+
+  /** One raw gw-light POST. Same-origin page fetch so the user's cookies travel. */
+  function gwRaw(method, token, args) {
+    if (!GW_METHODS.has(method)) throw new Error(`gw-light method not allowed: ${method}`);
+    const q = new URLSearchParams({
+      method,
+      input: '3',
+      api_version: '1.0',
+      api_token: token,
+    });
+    return fetchJson(`${GW_URL}?${q.toString()}`, {
+      method: 'POST',
+      credentials: 'same-origin',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify(args || {}),
+    });
+  }
+
+  /** Get (or refresh) the checkForm token via getUserData. It comes back even when
+   *  logged out. Only `results.checkForm` is read — nothing else from `results`. */
+  function getGwToken(force) {
+    if (gwToken && !force) return Promise.resolve(gwToken);
+    if (!gwTokenInflight)
+      gwTokenInflight = gwRaw('deezer.getUserData', 'null', {})
+        .then((body) => {
+          const token = body && body.results && body.results.checkForm;
+          if (!token || gwErrorKeys(body).length) throw new Error('gw-light: no token');
+          gwToken = String(token);
+          return gwToken;
+        })
+        .finally(() => {
+          gwTokenInflight = null;
+        });
+    return gwTokenInflight;
+  }
+
+  /**
+   * Call an allow-listed gw-light method; returns `results`. An invalid-token reply
+   * gets a fresh token ONCE and one retry; any other error throws with only the
+   * error KEYS in the message.
+   */
+  async function gwCall(method, args) {
+    if (!GW_METHODS.has(method)) throw new Error(`gw-light method not allowed: ${method}`);
+    let token = await getGwToken();
+    for (let attempt = 0; ; attempt++) {
+      const body = await gwRaw(method, token, args);
+      const keys = gwErrorKeys(body);
+      if (!keys.length) return (body && body.results) || null;
+      const badToken = keys.includes('GATEWAY_ERROR') || keys.includes('VALID_TOKEN_REQUIRED');
+      if (badToken && attempt === 0) {
+        token = await getGwToken(true);
+        continue;
+      }
+      throw new Error(`gw-light error (${keys.join(',')})`);
+    }
+  }
+
+  /** All songs of an album (one call). */
+  async function fetchGwAlbum(albumId) {
+    const r = await gwCall('song.getListByAlbum', { ALB_ID: String(albumId), nb: -1 });
+    return (r && Array.isArray(r.data) ? r.data : []).filter(Boolean);
+  }
+  /** One song (track pages). */
+  async function fetchGwTrack(trackId) {
+    const r = await gwCall('song.getData', { SNG_ID: String(trackId) });
+    return r && typeof r === 'object' ? [r] : [];
+  }
+
+  /**
+   * Pick ONLY the fields we use from one gw-light song, by NAME from a fixed list.
+   * It builds a new object; it never copies the song or deletes from it, so streaming
+   * data (TRACK_TOKEN, MD5_ORIGIN, MEDIA*, RIGHTS, …) can never leak through.
+   * FILESIZE_* arrive as strings; above zero means "that format exists".
+   */
+  function pickGwSong(song) {
+    if (!song || song.SNG_ID == null) return null;
+    const positive = (v) => Number(v) > 0;
+    const credits = [];
+    const c = song.SNG_CONTRIBUTORS;
+    if (c && typeof c === 'object' && !Array.isArray(c)) {
+      for (const role of Object.keys(c)) {
+        const names = (Array.isArray(c[role]) ? c[role] : []).filter(
+          (n) => typeof n === 'string' && n.trim(),
+        );
+        if (names.length) credits.push({ role: gwRoleLabel(role), names });
+      }
+    }
+    return {
+      id: String(song.SNG_ID),
+      quality: {
+        flac: positive(song.FILESIZE_FLAC),
+        mp3_320: positive(song.FILESIZE_MP3_320),
+        mp3_128: positive(song.FILESIZE_MP3_128),
+        ra360:
+          positive(song.FILESIZE_MP4_RA1) ||
+          positive(song.FILESIZE_MP4_RA2) ||
+          positive(song.FILESIZE_MP4_RA3),
+      },
+      credits,
+      // LYRICS_ID is 0 or absent when the song has no lyrics (inferred; check live).
+      hasLyrics: 'LYRICS_ID' in song ? Number(song.LYRICS_ID) > 0 : undefined,
+    };
+  }
+
+  /** Merge picked gw-light songs into a public model (mutates `model`, which is a
+   *  fresh object from parseAlbum/parseTrack). Adds per-track `quality`, `credits`,
+   *  `hasLyrics`, and album-wide `gwQuality` (formats ANY track has) and `gwCredits`
+   *  (role → names merged over all tracks, no duplicates). */
+  function mergeGw(model, songs) {
+    const byId = new Map();
+    for (const s of songs) {
+      const picked = pickGwSong(s);
+      if (picked) byId.set(picked.id, picked);
+    }
+    const union = { flac: false, mp3_320: false, mp3_128: false, ra360: false };
+    const roles = new Map();
+    let matched = 0;
+    for (const t of model.tracks) {
+      const g = byId.get(String(t.id));
+      if (!g) continue;
+      matched++;
+      t.quality = g.quality;
+      t.credits = g.credits;
+      if (g.hasLyrics !== undefined) t.hasLyrics = g.hasLyrics;
+      for (const k of Object.keys(union)) union[k] = union[k] || g.quality[k];
+      for (const c of g.credits) {
+        const set = roles.get(c.role) || new Set();
+        c.names.forEach((n) => set.add(n));
+        roles.set(c.role, set);
+      }
+    }
+    if (!matched) throw new Error('gw-light: no tracks matched');
+    model.gw = true;
+    model.gwQuality = union;
+    model.gwCredits = [...roles.entries()].map(([role, set]) => ({ role, names: [...set] }));
+  }
+
+  /** gw-light for a page, never throwing: returns the songs or null on any failure
+   *  (the public data then shows as before). Logs the failure reason only. */
+  async function gwSongsFor(page) {
+    try {
+      return page.type === 'album' ? await fetchGwAlbum(page.id) : await fetchGwTrack(page.id);
+    } catch (err) {
+      console.log(`[Deezer] gw-light unavailable (${err.status || err.message}); public data only`);
+      return null;
+    }
+  }
+
+  // -------------------------------------------------------------------------
   //  Section 4 — page detection
   // -------------------------------------------------------------------------
 
@@ -1093,6 +1318,12 @@
     .dze-table th { position:sticky; top:0; background:#16161d; color:#9a9aaa; }
     .dze-isrc { cursor:pointer; } .dze-isrc:hover { color:#a238ff; }
     .dze-close { float:right; background:none; border:0; color:#9a9aaa; font-size:22px; cursor:pointer; line-height:1; }
+    .dze-badge { display:inline-block; margin:0 4px 2px 0; padding:2px 7px; border-radius:999px; font-size:11px;
+      font-weight:600; background:rgba(127,127,127,.2); }
+    .dze-badge.hi { background:#a238ff; color:#fff; }
+    .dze-badge.muted { background:none; border:1px dashed rgba(127,127,127,.5); color:#9a9aaa; font-weight:500; }
+    .dze-link { cursor:pointer; margin-left:8px; font-size:11px; color:#a238ff; text-decoration:underline; }
+    .dze-credrow td { background:rgba(127,127,127,.08); font-size:12px; }
     .dze-foot { margin-top:10px; font-size:11px; color:#777; }
     @media (prefers-color-scheme: light) {
       .dze-panel { background:#fff; color:#1a1a1a; border-color:#ddd; }
@@ -1180,6 +1411,24 @@
     }
     wrap.append(trigger, menu);
     return wrap;
+  }
+
+  /** Format badges for a quality object (see pickGwSong). `emptyLabel` shows when no
+   *  format is known to exist: with all sizes at 0 we cannot tell, so we say so
+   *  instead of showing a misleading "MP3 only". */
+  function gwBadgeNodes(q, emptyLabel) {
+    const defs = [
+      ['flac', 'Lossless (FLAC)', true],
+      ['mp3_320', 'MP3 320', false],
+      ['mp3_128', 'MP3 128', false],
+      ['ra360', '360 Reality Audio', false],
+    ];
+    const nodes = defs
+      .filter(([k]) => q && q[k])
+      .map(([, label, hi]) => el('span', { class: `dze-badge${hi ? ' hi' : ''}`, text: label }));
+    if (!nodes.length && emptyLabel)
+      nodes.push(el('span', { class: 'dze-badge muted', text: emptyLabel }));
+    return nodes;
   }
 
   /** Show a visible on-page warning box (used when the user opts in to something
@@ -1271,6 +1520,16 @@
     panel.append(fact('Label', model.label));
     panel.append(fact('Released', model.releaseDate));
     panel.append(fact('Genres', model.genres));
+    const showQuality = settings.gwEnrich && settings.gwLossless && model.gw;
+    if (showQuality)
+      panel.append(
+        el(
+          'div',
+          { class: 'dze-row' },
+          el('b', { text: 'Quality: ' }),
+          ...gwBadgeNodes(model.gwQuality, 'log in to see quality'),
+        ),
+      );
 
     // --- action buttons ---
     const actions = el('div', { class: 'dze-actions' });
@@ -1333,13 +1592,41 @@
       const multiDisc = model.tracks.some((t) => t.disc !== 1);
       const table = el('table', { class: 'dze-table' });
       const head = el('tr');
-      ['#', 'Title', 'Artist', 'ISRC'].forEach((h) => head.append(el('th', { text: h })));
+      const heads = ['#', 'Title', 'Artist', 'ISRC'];
+      if (showQuality) heads.push('Quality');
+      heads.forEach((h) => head.append(el('th', { text: h })));
       table.append(el('thead', {}, head));
       const tbody = el('tbody');
       for (const t of model.tracks) {
         const tr = el('tr');
         tr.append(el('td', { text: multiDisc ? `${t.disc}.${t.track}` : String(t.track || '') }));
-        tr.append(el('td', { text: t.name }));
+        const titleTd = el('td', { text: t.name });
+        // Per-track credits (gw-light): a "Credits" link that expands a row below.
+        const showTrackCredits =
+          settings.gwEnrich && settings.gwCredits && t.credits && t.credits.length;
+        let credTr = null;
+        if (showTrackCredits) {
+          credTr = el('tr', { class: 'dze-credrow', hidden: '' });
+          const credTd = el('td', { colspan: String(heads.length) });
+          for (const c of t.credits)
+            credTd.append(
+              el(
+                'div',
+                {},
+                el('b', { text: `${c.role}: ` }),
+                el('span', { text: c.names.join(', ') }),
+              ),
+            );
+          credTr.append(credTd);
+          titleTd.append(
+            el('span', {
+              class: 'dze-link',
+              text: 'Credits',
+              onclick: () => credTr.toggleAttribute('hidden'),
+            }),
+          );
+        }
+        tr.append(titleTd);
         tr.append(el('td', { text: t.artist }));
         tr.append(
           el('td', {
@@ -1349,16 +1636,31 @@
             onclick: () => t.isrc && copy(t.isrc, 'ISRC copied'),
           }),
         );
+        if (showQuality) {
+          const qTd = el('td');
+          const nodes = t.quality ? gwBadgeNodes(t.quality, '—') : [];
+          if (nodes.length) qTd.append(...nodes);
+          else qTd.textContent = '—';
+          tr.append(qTd);
+        }
         tbody.append(tr);
+        if (credTr) tbody.append(credTr);
       }
       table.append(tbody);
       panel.append(table);
     }
 
     // --- contributors / credits ---
-    if (settings.showCredits && model.credits && model.credits.length) {
-      panel.append(el('h3', { text: 'Contributors', style: { marginTop: '14px' } }));
-      for (const c of model.credits)
+    // With gw-light credits on, the full album-wide "Credits" block REPLACES the
+    // public "Contributors" block (which is mostly performers). If gw-light failed
+    // (model.gw unset) the public contributors show as before.
+    const fullCredits =
+      settings.gwEnrich && settings.gwCredits && model.gw && model.gwCredits.length;
+    if (settings.showCredits && (fullCredits || (model.credits && model.credits.length))) {
+      panel.append(
+        el('h3', { text: fullCredits ? 'Credits' : 'Contributors', style: { marginTop: '14px' } }),
+      );
+      for (const c of fullCredits ? model.gwCredits : model.credits)
         panel.append(
           el(
             'div',
@@ -1374,6 +1676,7 @@
         class: 'dze-foot',
         text:
           'Data from Deezer (public API) · ISRC/UPC for MusicBrainz & MagicISRC' +
+          (model.gw ? ' · Extra data from Deezer internal API' : '') +
           (settings.downloadLyrics ? ' · Lyrics © their owners, via Deezer, for personal use' : ''),
       }),
     );
@@ -1414,6 +1717,7 @@
   }
   function buildMenu() {
     const on = (v) => (v ? 'on' : 'off');
+    const gwNeed = settings.gwEnrich ? '' : ' (needs gw-light)';
     const need = settings.downloadLyrics ? '' : ' (needs Download Lyrics)'; // dependent toggles
     return [
       addCmd('showBarcodeIsrc', `Show barcode (UPC) & ISRCs: ${on(settings.showBarcodeIsrc)}`, () =>
@@ -1427,6 +1731,28 @@
       ),
       addCmd('harmonyLookup', `Integrate Harmony lookup: ${on(settings.harmonyLookup)}`, () =>
         toggle('harmonyLookup', 'Harmony lookup'),
+      ),
+      addCmd(
+        'gwEnrich',
+        `Deezer internal data (gw-light, needs login): ${on(settings.gwEnrich)}`,
+        () => {
+          toggle('gwEnrich', 'Deezer internal data');
+          entityCache.clear(); // models were built with the old setting
+          gwToken = null;
+          if (settings.gwEnrich)
+            showNotice(
+              'Deezer internal data uses an undocumented Deezer website API with your own login session. ' +
+                'It is read-only and may stop working at any time; if it does, the public data is shown instead.',
+            );
+        },
+      ),
+      addCmd('gwLossless', `Lossless / quality badges${gwNeed}: ${on(settings.gwLossless)}`, () =>
+        toggle('gwLossless', 'Quality badges', false),
+      ),
+      addCmd(
+        'gwCredits',
+        `Full credits (songwriters, producers)${gwNeed}: ${on(settings.gwCredits)}`,
+        () => toggle('gwCredits', 'Full credits', false),
       ),
       addCmd('downloadLyrics', `Download Lyrics button: ${on(settings.downloadLyrics)}`, () =>
         toggle('downloadLyrics', 'Download Lyrics button'),
