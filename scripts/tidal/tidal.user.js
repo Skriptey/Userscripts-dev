@@ -7,7 +7,8 @@
 // @license       GPL-3.0-or-later
 // @match         https://listen.tidal.com/*
 // @match         https://tidal.com/*
-// @run-at        document-idle
+// @run-at        document-start
+// @grant         unsafeWindow
 // @grant         GM_xmlhttpRequest
 // @grant         GM_addStyle
 // @grant         GM_setClipboard
@@ -41,9 +42,9 @@
 //  CORS-open (Access-Control-Allow-Origin: *), so a userscript can call it with a
 //  plain fetch() — no GM_xmlhttpRequest, no @connect. It accepts a public,
 //  login-free "app token" via the `X-Tidal-Token` header for catalog reads
-//  (quality, UPC, ISRC, credits, cover) — which is all this script needs. (If Tidal
-//  rotates the token, the fix is the TOKEN constant below, or capturing the live
-//  player's bearer; logged-in/account data is out of scope here.)
+//  (quality, UPC, ISRC, credits, cover) — which is all the catalog features need. (If
+//  Tidal rotates the token, the fix is the TOKEN constant below.) The user's own
+//  login session is used for ONE thing only: lyrics (see SESSION CAPTURE below).
 //
 //    • DATA — GET /v1/albums/<id>?countryCode=<cc>, /v1/albums/<id>/tracks,
 //      /v1/albums/<id>/items/credits (and /v1/tracks/<id> for track pages). Fields:
@@ -66,6 +67,19 @@
 //      the UPC likewise normalised first (Harmony hard-errors on a GTIN containing
 //      anything but digits).
 //
+//  SESSION CAPTURE (Section 0) — why the script starts at document-start
+//  ---------------------------------------------------------------------------
+//  Lyrics need the user's own Bearer token, and Tidal keeps its login details
+//  encrypted in localStorage, so the script instead notes the `Authorization: Bearer`
+//  header (and the `countryCode` query value = the user's real storefront) from the
+//  player's OWN requests to Tidal. To see the first request it wraps the page's
+//  fetch and XMLHttpRequest.open/setRequestHeader before the player runs, which needs
+//  `@run-at document-start` and `@grant unsafeWindow` (Spotify/Qobuz Enhancer do the
+//  same); everything else starts at page-ready. The wrappers are read-only
+//  pass-throughs: they only look at the URL and headers of requests to an explicit
+//  allow-list of Tidal hosts, never read a body or a response, never change the call,
+//  and keep the token in memory only (never stored, logged, shown or exported).
+//
 //  Every feature is independently toggleable from the userscript-manager menu
 //  (GM_registerMenuCommand, persisted via GM_get/setValue, with live-updating
 //  labels). Tidal is a single-page app, so a route observer re-runs the header
@@ -81,6 +95,181 @@
 
   if (window.__tidalEnhancer_loaded) return;
   window.__tidalEnhancer_loaded = true;
+
+  // -------------------------------------------------------------------------
+  //  Section 0 — session capture (runs at document-start, BEFORE the player loads)
+  // -------------------------------------------------------------------------
+  //
+  //  WHY: Tidal's lyrics need the user's OWN login token (an OAuth "Bearer" token).
+  //  Tidal now stores its login details ENCRYPTED in localStorage, so the script
+  //  cannot read the token from storage. Instead it quietly watches the player's own
+  //  requests and notes the `Authorization: Bearer …` header the player already
+  //  sends to Tidal's servers (the same technique this repo's Spotify Enhancer uses).
+  //  The player sends it early, so the watcher must be installed at document-start,
+  //  before the player's first request (hence `@run-at document-start` and
+  //  `@grant unsafeWindow`: the page's real fetch/XMLHttpRequest live there).
+  //
+  //  SAFETY RULES (security-reviewed; keep them true when editing):
+  //    1. READ-ONLY. The wrappers only read the request URL and its headers. They never
+  //       read a request body, never read a response, and never change, delay or
+  //       fail the call: every argument is passed straight through and the original
+  //       function's own return value (promise / undefined) is returned untouched.
+  //       Everything we do is inside try/catch, so a bug here can never break Tidal.
+  //    2. ALLOW-LIST. A header is only read when the request URL's host is EXACTLY one
+  //       of TOKEN_HOSTS (parsed with the URL class, so `https://tidal.com@evil.test/`
+  //       is correctly seen as evil.test and ignored). Another site's token is never
+  //       picked up.
+  //    3. MEMORY ONLY. The token lives in `capturedToken` below. It is never saved
+  //       (no GM_setValue), never logged, never shown, never put in "Copy as JSON" or
+  //       an error message, and is only ever sent back to LYRICS_HOSTS (Tidal itself).
+  //    4. QUIET FAILURE. If hooking fails (a locked-down browser, an unexpected
+  //       sandbox), nothing breaks; lyrics then just report "no session captured".
+  //    5. NO DOUBLE WRAPPING. Each wrapper is registered in a WeakSet, so a second
+  //       install (or an SPA reload of the script) cannot wrap the wrapper again.
+  //
+  //  Also noted from the same requests: the `countryCode=XX` query value, which is
+  //  the user's REAL Tidal storefront (lyrics availability depends on it).
+
+  /** The only hosts whose requests we ever read headers/countryCode from. */
+  const TOKEN_HOSTS = new Set([
+    'api.tidal.com',
+    'openapi.tidal.com',
+    'listen.tidal.com',
+    'tidal.com',
+    'www.tidal.com',
+  ]);
+  /** The only hosts the captured token may ever be sent to (the lyrics calls). */
+  const LYRICS_HOSTS = new Set(['api.tidal.com', 'openapi.tidal.com']);
+
+  let capturedToken = null; // the player's Bearer token (memory only!)
+  let capturedCountry = null; // the player's real storefront, e.g. "GB"
+  const wrappedFns = new WeakSet(); // our own wrappers, to avoid wrapping twice
+  const xhrUrls = new WeakMap(); // XHR instance -> allow-listed URL it was opened with
+
+  /**
+   * Decide whether `url` points at an allow-listed Tidal host.
+   * @param {string|URL} url - absolute or relative request URL.
+   * @param {Set<string>} [hosts] - the allow-list to test against.
+   * @returns {URL|null} the parsed URL when it is https on an allowed host, else null.
+   */
+  function allowedTidalUrl(url, hosts = TOKEN_HOSTS) {
+    try {
+      const u = new URL(String(url), location.href);
+      return u.protocol === 'https:' && hosts.has(u.hostname.toLowerCase()) ? u : null;
+    } catch {
+      return null;
+    }
+  }
+
+  /** Read one header (case-insensitive) from a Headers object, an array of pairs or
+   *  a plain object. Returns null when absent. Never throws. */
+  function readHeader(headers, key) {
+    try {
+      if (!headers) return null;
+      if (typeof Headers !== 'undefined' && headers instanceof Headers) return headers.get(key);
+      if (Array.isArray(headers)) {
+        const e = headers.find((p) => p && String(p[0]).toLowerCase() === key);
+        return e ? e[1] : null;
+      }
+      if (typeof headers === 'object') {
+        for (const n of Object.keys(headers)) if (n.toLowerCase() === key) return headers[n];
+      }
+    } catch {
+      /* ignore */
+    }
+    return null;
+  }
+
+  /** Remember a Bearer token from an Authorization header VALUE (only that form). */
+  function noteAuthValue(value) {
+    const m = /^bearer\s+(\S{8,8192})$/i.exec(String(value || '').trim());
+    if (m) capturedToken = m[1];
+  }
+
+  /** Remember the countryCode query value of an allow-listed request URL. */
+  function noteCountry(u) {
+    const cc = u.searchParams.get('countryCode');
+    if (cc && /^[A-Za-z]{2}$/.test(cc)) capturedCountry = cc.toUpperCase();
+  }
+
+  /**
+   * Inspect one fetch() call's ARGUMENTS (never its body or response). Reads only
+   * `input.url` / the URL string, `init.headers` and `input.headers`.
+   */
+  function captureFromFetchArgs(input, init) {
+    const raw = typeof input === 'string' || input instanceof URL ? input : input && input.url;
+    const u = allowedTidalUrl(raw);
+    if (!u) return;
+    noteCountry(u);
+    const headers = init && init.headers !== undefined ? init.headers : input && input.headers;
+    const auth = readHeader(headers, 'authorization');
+    if (auth) noteAuthValue(auth);
+  }
+
+  /**
+   * Wrap the page's fetch and XMLHttpRequest so captureFromFetchArgs / noteAuthValue
+   * see the player's own requests. `w` is the page window (unsafeWindow). Each
+   * wrapper calls the ORIGINAL with the same `this` and arguments and returns its
+   * result unchanged. XHR: `open` records the URL (only if allow-listed) and
+   * `setRequestHeader` reads the Authorization value for such requests; `send` (the
+   * only place a body appears) is deliberately NOT wrapped.
+   * @param {Window} w
+   */
+  function installTokenCapture(w) {
+    try {
+      const origFetch = w.fetch;
+      if (typeof origFetch === 'function' && !wrappedFns.has(origFetch)) {
+        const wrapper = function (input, init) {
+          try {
+            captureFromFetchArgs(input, init);
+          } catch {
+            /* never break the player */
+          }
+          return origFetch.apply(this, arguments);
+        };
+        wrappedFns.add(wrapper);
+        w.fetch = wrapper;
+      }
+    } catch {
+      /* hooking failed — degrade silently */
+    }
+    try {
+      const proto = w.XMLHttpRequest.prototype;
+      const origOpen = proto.open;
+      const origSet = proto.setRequestHeader;
+      if (!wrappedFns.has(origOpen)) {
+        const openWrapper = function (method, url) {
+          try {
+            const u = allowedTidalUrl(url);
+            if (u) {
+              xhrUrls.set(this, u);
+              noteCountry(u);
+            }
+          } catch {
+            /* ignore */
+          }
+          return origOpen.apply(this, arguments);
+        };
+        const setWrapper = function (name, value) {
+          try {
+            if (/^authorization$/i.test(name) && xhrUrls.has(this)) noteAuthValue(value);
+          } catch {
+            /* ignore */
+          }
+          return origSet.apply(this, arguments);
+        };
+        wrappedFns.add(openWrapper);
+        wrappedFns.add(setWrapper);
+        proto.open = openWrapper;
+        proto.setRequestHeader = setWrapper;
+      }
+    } catch {
+      /* hooking failed — degrade silently */
+    }
+  }
+
+  // Install immediately: at document-start this runs before the player's own code.
+  installTokenCapture(typeof unsafeWindow !== 'undefined' ? unsafeWindow : window);
 
   // -------------------------------------------------------------------------
   //  Section 1 — constants & settings
@@ -767,7 +956,8 @@
   //  Section 5 — styling
   // -------------------------------------------------------------------------
 
-  GM_addStyle(`
+  function injectStyles() {
+    GM_addStyle(`
     .tde-launch { position:fixed; right:16px; bottom:16px; z-index:2147483646;
       background:#000; color:#fff; border:1px solid #333; border-radius:999px; padding:9px 14px;
       font:600 13px system-ui,-apple-system,sans-serif; cursor:pointer; box-shadow:0 3px 12px rgba(0,0,0,.4); }
@@ -802,6 +992,7 @@
       .tde-panel h3, .tde-row b, .tde-foot { color:#666; }
     }
   `);
+  }
 
   // -------------------------------------------------------------------------
   //  Section 6 — UI (badges + panel)
@@ -1197,12 +1388,19 @@
       return r;
     };
   }
-  hookHistory('pushState');
-  hookHistory('replaceState');
-  window.addEventListener('popstate', onRoute);
-  setInterval(onRoute, 1500);
-
-  rebuildMenu();
-  ensureLauncher();
-  onRoute();
+  /** Everything that needs the page to exist runs here, at page-ready (the script
+   *  itself starts at document-start so the session capture above is early enough). */
+  function start() {
+    injectStyles();
+    hookHistory('pushState');
+    hookHistory('replaceState');
+    window.addEventListener('popstate', onRoute);
+    setInterval(onRoute, 1500);
+    rebuildMenu();
+    ensureLauncher();
+    onRoute();
+  }
+  if (document.readyState === 'loading')
+    document.addEventListener('DOMContentLoaded', start, { once: true });
+  else start();
 })();
