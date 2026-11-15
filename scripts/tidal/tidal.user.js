@@ -98,7 +98,7 @@
 //      else the Country-code setting. Page fetches with a 15 second limit
 //      (fetchJson), 4 tracks at a time; no @connect is needed. The Bearer token is
 //      only ever sent to api.tidal.com / openapi.tidal.com (lyricsGet refuses any
-//      other host).
+//      other host and uses redirect: 'error', so a redirect can't carry it elsewhere).
 //    • TIERS — Tidal has NO word timing: only Line-by-Line (.lrc) and Static (.txt).
 //      parseLrc turns Tidal's LRC into the shared model: multi-stamp lines
 //      (`[01:02.34][02:18.56]Hook`) become one entry per stamp, tag lines such as
@@ -1153,6 +1153,9 @@
     try {
       return await fetchJson(url, {
         headers: { Authorization: `Bearer ${capturedToken}`, ...extraHeaders },
+        // A redirect is a failure (fetch rejects with a TypeError, handled like any
+        // network error): the Authorization header must never be re-sent anywhere else.
+        redirect: 'error',
       });
     } catch (err) {
       if (err && err.status === 401) capturedToken = null;

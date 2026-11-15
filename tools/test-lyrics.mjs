@@ -894,6 +894,44 @@ test('tidal lyrics request: the token is only ever sent to the two lyrics hosts'
   assert.match(src, /allowedTidalUrl\(url, LYRICS_HOSTS\)/);
 });
 
+test('tidal lyrics request: redirects are refused (redirect: "error") and fail like a network error', async () => {
+  const env = tidalFetchEnv(() => V2_OK);
+  await env.fetchTidalLyrics('1');
+  assert.ok(env.calls.length > 0);
+  for (const c of env.calls) assert.equal(c.init.redirect, 'error', c.url);
+  // fetchJson forwards init (incl. redirect) to fetch ...
+  const seen = [];
+  const run = (fakeFetch) =>
+    load(
+      ['fetchJson'],
+      ['fetchJson'],
+      {
+        fetch: fakeFetch,
+        REQUEST_TIMEOUT_MS: 1000,
+        AbortController,
+        setTimeout,
+        clearTimeout,
+      },
+      TIDAL_LINES,
+    ).fetchJson;
+  await run(async (u, init) => {
+    seen.push(init);
+    return { ok: true, json: async () => ({}) };
+  })('https://api.tidal.com/x', {
+    redirect: 'error',
+    headers: { Authorization: 'Bearer SECRET-REDIR-1' },
+  });
+  assert.equal(seen[0].redirect, 'error');
+  // ... and a redirect rejection (a TypeError) surfaces as a plain failure with no token.
+  const redirected = run(async () => {
+    throw new TypeError('Failed to fetch');
+  });
+  await assert.rejects(
+    () => redirected('https://api.tidal.com/x', { redirect: 'error' }),
+    (e) => e.status === 'network' && !/SECRET|Bearer/.test(String(e.message)),
+  );
+});
+
 // --- session capture ---------------------------------------------------------
 
 const CAPTURE_NAMES = [
