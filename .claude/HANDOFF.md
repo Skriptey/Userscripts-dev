@@ -14,7 +14,8 @@ Companion documents: [`CLAUDE.md`](CLAUDE.md) (binding house rules) and
 1. Read, in order: this file → [`CLAUDE.md`](CLAUDE.md) (house rules — the "Working
    method" section at the end was added 2026-09-23) → [`memory/MEMORY.md`](memory/MEMORY.md).
    Codex/other AI tools: start at [`../.OpenAI/AGENTS.md`](../.OpenAI/AGENTS.md).
-2. `git fetch origin --prune && git checkout claude/branch-merge-gtin-fix-8m2zw2 && git pull`
+2. `git fetch origin --prune && git checkout main && git pull` (the old working branch is gone;
+   start new work on a fresh branch cut from `main`)
 3. `npm install && npm run check` — should pass clean.
 4. Pick up the **Queue** in §1, top first. Answer nothing on the owner's behalf — the
    open questions in §5 wait for them.
@@ -27,79 +28,63 @@ carry on with the queue in HANDOFF §1."_
 
 ## 1. Right now
 
-|                        |                                                                                                                                  |
-| ---------------------- | -------------------------------------------------------------------------------------------------------------------------------- |
-| **Working branch**     | `claude/branch-merge-gtin-fix-8m2zw2` (the single working branch)                                                                |
-| **Branched from**      | `main` @ `9fe93bb`. `main` has since moved to `c985c15` (2 Dependabot dev-tool bumps only — merge `main` in before the final PR) |
-| **Eventual PR target** | `alpha`, via **one** PR at the end (no PR per change) — see §5 Q2 on the stale base                                              |
-| **Last updated**       | 2026-09-23 (evening, UK)                                                                                                         |
-| **Scheduled next**     | **Codex review at 00:08** (owner-scheduled) of the whole working branch vs `main`                                                |
+|                    |                                                                                                     |
+| ------------------ | --------------------------------------------------------------------------------------------------- |
+| **Last updated**   | 2026-11-15                                                                                          |
+| **Working branch** | None open. New work: cut a fresh branch from `main`.                                                |
+| **Main**           | Contains everything below, merged by PR #113 (merge `2c698fe`). All checks passed after the merge.  |
+| **Scheduled next** | Nothing scheduled. The Codex review is **still owed** (see the queue) — it could not run from here. |
 
-**Done on this branch**
+**Done (all merged to `main` in PR #113)**
 
-- [x] Merged in the two loose branches (actionlint CI, plugin settings) — no stacked PRs
+- [x] The three loose branches were merged or confirmed already covered (checked by comparing files,
+      not commit titles), then deleted. PRs #93, #110 and #112 were closed as superseded.
 - [x] Closed a hole that could have published a non-`main` branch to the public repo (#103)
 - [x] Barcode (GTIN) clean-up across all six scripts that link to Harmony/MusicBrainz (#101)
 - [x] Removed broken links to a deleted example script (#104)
-- [x] Checked all 42 GitHub issues against the real code; tidied the ones that were out of date
-- [x] 16 ranked ideas for the next round of work (§7)
-- [x] 2026-09-23: new working-method rules added to `CLAUDE.md` (plain English, handoff,
-      model choice, cross-AI review, after-each-task steps, single branch, autonomy,
-      AI-tool fallback); new `.OpenAI/` folder for Codex; `publish.yml` now also keeps
-      `.OpenAI/` off the public repo; `global-rules.md` holds the device-wide rules;
-      `deep-architect` helper switched from Fable to Opus (per the new model rule)
-- [x] 2026-09-23: documentation pass — CONTRIBUTING now lists every CI check; FAQ covers
-      all 9 scripts. Sweep found nothing else out of date (menus, versions, links all match)
+- [x] Actionlint CI added (#94); working-method rules, `.OpenAI/` folder and docs pass added (#102)
+- [x] Security: the 3 open Dependabot alerts (brace-expansion) and a minimatch warning are fixed;
+      `npm audit` reports 0 problems. New `dependency-audit.yml` re-checks on manifest changes and
+      every Monday. CodeQL (runs on the public copy) and Dependabot (weekly) were already set up.
+- [x] `alpha` and `beta` were brought level with `main`, and a new `release-candidate` branch was
+      created from it (all three at `2c698fe` right after the merge).
 
 **Queue (in order)**
 
-1. [ ] **Codex review (00:08)** of everything on this branch vs `main`; fix what it finds;
-       re-run until clean. **Not yet done for any commit on this branch** — Codex and the
-       `dev-team` plugin aren't reachable from the cloud session, so it has to run from the
-       owner's machine. Record the result in `.OpenAI/MEMORY.md` and here.
-2. [ ] Owner decisions in §5, then: merge `main` into this branch, open the single PR to
-       `alpha`, close PR #93 as superseded.
-3. [ ] Then the ranked work in §7 (top items: timeouts that never fire, BunkrDL menu
-       toggles, a check that the six copies of the barcode helper stay identical).
+1. [ ] **Codex review** of the merged work vs the pre-merge `main`; fix what it finds; repeat until
+       clean. Codex and the `dev-team` plugin aren't reachable from a cloud session, so it has to
+       run from the owner's machine. Record the result in `.OpenAI/MEMORY.md` and here.
+2. [ ] **#114 — MWBM intAppsAPI update checker.** Blocked on the owner: how to handle a public API
+       key in public scripts, and registering the apps on the API server. See the issue.
+3. [ ] The ranked work in §7 (top items: timeouts that never fire, BunkrDL menu toggles, a check
+       that the six copies of the barcode helper stay identical).
+4. [ ] #44 (multi-service epic): lyrics for Tidal and Deezer, Deezer's second data layer, and the
+       decision on Amazon/Pandora/YouTube Music (#49, #51, #53). Big pieces of work, not quick wins.
 
-**Commits on the working branch**
-
-| Commit    | What                                                            |
-| --------- | --------------------------------------------------------------- |
-| `c41d814` | Adds this handoff document                                      |
-| `8b139cd` | `lint.yml` — actionlint CI, with three corrections (closes #94) |
-| `e4ec008` | `publish.yml` — guard the mirror to `main` only (closes #103)   |
-| `6c4324d` | `.claude/settings.json` — tracked plugin enablement             |
-| `1d99153` | HANDOFF progress update                                         |
-| `1e350df` | Broken `example-hello-world` links removed (closes #104)        |
-| `e596688` | GTIN normalisation across six scripts + docs (closes #101)      |
-| `601463e` | HANDOFF: issue sweep and verified findings                      |
-| `8a69de0` | `.OpenAI/` Codex folder; kept off the public mirror             |
-| `21b0cfb` | Working-method rules in `CLAUDE.md`; `global-rules.md`          |
-| `4ac3f3d` | HANDOFF refreshed for a clean restart                           |
-| `0c16996` | Docs pass: CONTRIBUTING CI table + FAQ for all 9 scripts        |
-
-**GitHub state:** open issues from this work — #101, #102, #103, #104, #94 (they close when
-the final PR merges). Only open PR: #93 (stale, targets `alpha`; see §3/§5).
+**GitHub state:** open issues #44, #49, #51, #53 (ports "for consideration") and #114. #94, #101,
+#102, #103, #104 are closed. No open PRs.
 
 ## 2. Branch topology
 
-Verified 2026-08-21 with `git fetch origin --prune`.
+Verified 2026-11-15 after PR #113 merged.
 
-| Branch                                    | Tip                     | vs `main`              | Notes                                                      |
-| ----------------------------------------- | ----------------------- | ---------------------- | ---------------------------------------------------------- |
-| `main`                                    | `9fe93bb` (2026-08-21)  | —                      | Default branch. Publishes the public mirror on every push. |
-| `alpha`                                   | `4025e579` (2026-06-15) | **90 behind, 0 ahead** | Stale, not divergent.                                      |
-| `beta`                                    | `4025e579` (2026-06-15) | **90 behind, 0 ahead** | Stale, not divergent. Identical to `alpha`.                |
-| `ci/actionlint-workflow-lint`             | `5f156fb` (2026-07-19)  | 1 ahead of `alpha`     | PR #93. Adds `.github/workflows/lint.yml` only.            |
-| `chore/claude-config-recovery-2026-07-20` | `4339ec7` (2026-07-20)  | 1 ahead, 8 behind      | Adds `.claude/settings.json` only.                         |
+| Branch              | Meaning                                                                           |
+| ------------------- | --------------------------------------------------------------------------------- |
+| `main`              | Default branch. Publishes the public copy on every push.                          |
+| `alpha`             | Level with `main` (it was 94 behind, 0 ahead, so it was simply moved forward).    |
+| `beta`              | Same as `alpha`.                                                                  |
+| `release-candidate` | New. A copy of `main` taken after PR #113, as the staging point before a release. |
 
-Because `alpha` and `beta` are 0 commits _ahead_, nothing is lost by fast-forwarding either
-to `main`. That is a decision for the repo owner — see §5.
+Nothing builds from `alpha`, `beta` or `release-candidate` (`pages.yml` and `publish.yml` only run
+for pushes to `main`), so they are labels, not live channels. When `main` moves on, move them
+forward by hand (a plain fast-forward — no force needed while they have nothing of their own).
 
 ---
 
-## 3. PR #93 — why CI is red
+## 3. PR #93 — why CI was red (resolved 2026-11-15)
+
+**Resolved:** PR #93 was closed as superseded; its content shipped in PR #113. Kept below as a record of
+the cause, because the same trap can catch any PR based on an out-of-date branch.
 
 PR #93 (`ci: lint workflow files with actionlint`, author Salem874, closes #94) targets **`alpha`**,
 not `main`.
@@ -139,6 +124,9 @@ barcode also breaks. Fixing only the Harmony path would leave that half broken.
 ---
 
 ## 5. Open decisions — need the repo owner
+
+**Resolved on 2026-11-15 (items 1–4):** one PR went to `main` (#113); `alpha`/`beta` were moved level
+with `main` and kept; PR #93 was closed as superseded. Item 5 is still open.
 
 1. **Single working branch.** The requirement is one maintained branch outside `alpha`/`beta`/`main`.
    This session is required by its harness to push to `claude/branch-merge-gtin-fix-8m2zw2`, so any
@@ -195,7 +183,7 @@ be re-synced from `main` after every promotion — staleness is exactly what bro
 
 Ranked proposals for the alpha cycle, each carrying file:line evidence and adversarially spot-checked.
 
-1. **Reset stale `alpha`/`beta` onto `main`; close PR #93 as superseded** — XS effort, critical value.
+1. ~~**Reset stale `alpha`/`beta` onto `main`; close PR #93 as superseded**~~ — **done 2026-11-15.**
    PR #93 can no longer be retargeted: merging `5f156fb` now conflicts add/add against `8b139cd`.
 2. **Dead `ontimeout` handlers in all five ports.** Every `GM_xmlhttpRequest` has an `ontimeout:`
    handler but **no `timeout:` property**, so it can never fire — a stalled request hangs

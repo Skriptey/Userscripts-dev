@@ -1,7 +1,17 @@
-# Branch topology — main / alpha / beta, and the PR #93 stale-base gitleaks trap
+# Branch topology — main / alpha / beta / release-candidate, and the PR #93 stale-base gitleaks trap
 
 Read before touching branch policy, retargeting a PR, or debugging a red
 `gitleaks (CLI)` check on a PR whose base isn't `main`.
+
+## Current state (2026-11-15)
+
+Resolved by PR #113: `alpha` and `beta` were fast-forwarded to `main` (they had nothing of their
+own), a new `release-candidate` branch was cut from `main`, and the loose branches
+(`ci/actionlint-workflow-lint`, `chore/claude-config-recovery-2026-07-20`, the GTIN working branch and
+a Dependabot branch) were merged or confirmed covered and then deleted. PR #93 was closed as
+superseded. Nothing builds from `alpha`/`beta`/`release-candidate`; move them forward by hand
+(fast-forward) after `main` changes. The text below is the **historical** analysis (2026-08-21) and
+is kept because its lessons (never base a PR on a stale branch) still apply.
 
 ## State as observed 2026-08-21
 
