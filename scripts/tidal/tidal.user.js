@@ -80,6 +80,30 @@
 //  allow-list of Tidal hosts, never read a body or a response, never change the call,
 //  and keep the token in memory only (never stored, logged, shown or exported).
 //
+//  LYRICS — how it works (off by default; menu toggle "Download Lyrics button")
+//  ---------------------------------------------------------------------------
+//    • WHO CAN USE IT — logged-in subscribers; lyrics need the captured session.
+//      Without one, clicking the button explains what to do ("play something once").
+//    • REQUEST — per track, newest endpoint first: openapi.tidal.com/v2
+//      /tracks/<id>/relationships/lyrics?include=lyrics (what Tidal's own player
+//      uses; `lrcText` + `text`), and only if that fails outright (network error,
+//      timeout, 5xx, unreadable reply) api.tidal.com/v1/tracks/<id>/lyrics
+//      (`subtitles` + `lyrics`). "No lyrics" (404, empty list, status not OK) is not
+//      retried. The `countryCode` is the player's real storefront when it was seen,
+//      else the Country-code setting. Page fetches with a 15 second limit
+//      (fetchJson), 4 tracks at a time; no @connect is needed. The Bearer token is
+//      only ever sent to api.tidal.com / openapi.tidal.com (lyricsGet refuses any
+//      other host).
+//    • TIERS — Tidal has NO word timing: only Line-by-Line (.lrc) and Static (.txt).
+//      parseLrc turns Tidal's LRC into the shared model: multi-stamp lines
+//      (`[01:02.34][02:18.56]Hook`) become one entry per stamp, tag lines such as
+//      `[ar:…]` are skipped, blank timed lines are kept, entries are sorted by time.
+//      Tracks without timing fall back to static. No header tags are written.
+//    • OUTPUT — "<disc> - <NN> - <title>.lrc|.txt"; several files become a
+//      store-only ZIP. Right-to-left text is saved exactly as Tidal sends it.
+//    • PRIVACY — lyric text goes only into downloaded files, never into the page, the
+//      console or "Copy as JSON". Lyrics are licensed content: personal use only.
+//
 //  Every feature is independently toggleable from the userscript-manager menu
 //  (GM_registerMenuCommand, persisted via GM_get/setValue, with live-updating
 //  labels). Tidal is a single-page app, so a route observer re-runs the header
@@ -325,6 +349,7 @@
     showCredits: true, // FEATURE: full credits in the panel
     coverArt: true, // FEATURE: cover-art download button
     harmonyLookup: true, // FEATURE: Harmony cross-service lookup
+    downloadLyrics: false, // FEATURE: Download Lyrics button (line-by-line / static) — OFF by default
     country: 'US', // Tidal storefront/country code for the API
   };
   const settings = loadSettings();
@@ -876,6 +901,7 @@
       cover: a.cover || '',
       badges: qualityBadges(a.audioQuality, a.mediaMetadata && a.mediaMetadata.tags, a.audioModes),
       tracks: trackItems.filter(Boolean).map((t, i) => ({
+        id: t.id,
         track: t.trackNumber || i + 1,
         disc: t.volumeNumber || 1,
         name: t.title || '',
@@ -908,6 +934,7 @@
       badges: qualityBadges(t.audioQuality, t.mediaMetadata && t.mediaMetadata.tags, t.audioModes),
       tracks: [
         {
+          id: t.id,
           track: t.trackNumber || 1,
           disc: t.volumeNumber || 1,
           name: t.title || '',
@@ -938,6 +965,268 @@
       }
     }
     return [...byRole.entries()].map(([role, set]) => ({ role, names: [...set] }));
+  }
+
+  // -------------------------------------------------------------------------
+  //  Section 3b — Tidal lyrics (openapi.tidal.com v2, api.tidal.com v1 fallback)
+  // -------------------------------------------------------------------------
+  //
+  //  Uses the user's own session captured in Section 0 (Bearer token + real
+  //  storefront). Tidal has NO word timing, so only line-by-line (.lrc) and static
+  //  (.txt) are offered. Each request is a page fetch with a 15 second limit
+  //  (fetchJson), at most LYRICS_CONCURRENCY tracks at once. Lyric text is never
+  //  logged and never put into the page; the token is only ever sent to LYRICS_HOSTS.
+
+  const LYRICS_V2 = 'https://openapi.tidal.com/v2';
+  const LYRICS_CONCURRENCY = 4; // tracks fetched side by side
+
+  // An LRC timestamp "[mm:ss.xx]" (also "[mm:ss.xxx]" or "[mm:ss]"), a run of them at
+  // the start of a line, and Enhanced-LRC word tags "<mm:ss.xx>" that we strip.
+  const LRC_STAMP_RE = /\[(\d{1,3}):(\d{2})(?:[.:](\d{1,3}))?\]/g;
+  const LRC_LEAD_RE = /^(?:\s*\[\d{1,3}:\d{2}(?:[.:]\d{1,3})?\])+/;
+  const LRC_WORD_TAG_RE = /<\d{1,3}:\d{2}(?:[.:]\d{1,3})?>/g;
+
+  /**
+   * Parse LRC text (Tidal's `lrcText` / `subtitles`) into the shared lyrics model.
+   * - reads `[mm:ss.xx]` and `[mm:ss.xxx]` stamps;
+   * - a line with SEVERAL stamps (`[01:02.34][02:18.56]Hook`) becomes one entry per
+   *   stamp, so a repeated chorus appears at every time;
+   * - tag lines such as `[ar:…]` / `[ti:…]` carry no timestamp and are skipped;
+   * - blank timed lines are KEPT (they mark instrumental gaps);
+   * - entries are SORTED by time (Tidal does not always send them in order); equal
+   *   times keep their original order.
+   * @param {string} lrc
+   * @returns {{wordTimed:boolean,lineTimed:boolean,lines:object[]}|null} null when
+   *   the text holds no timed line.
+   */
+  function parseLrc(lrc) {
+    const entries = [];
+    for (const raw of String(lrc || '').split(/\r\n|\r|\n/)) {
+      const lead = LRC_LEAD_RE.exec(raw);
+      if (!lead) continue;
+      const text = raw.slice(lead[0].length).replace(LRC_WORD_TAG_RE, '').trim();
+      for (const m of lead[0].matchAll(LRC_STAMP_RE)) {
+        const begin = Number(m[1]) * 60 + Number(m[2]) + (m[3] ? Number(`0.${m[3]}`) : 0);
+        entries.push({ begin, text, order: entries.length });
+      }
+    }
+    if (!entries.length) return null;
+    entries.sort((a, b) => a.begin - b.begin || a.order - b.order);
+    const lines = entries.map((e, i) => ({
+      begin: e.begin,
+      end: i + 1 < entries.length ? entries[i + 1].begin : e.begin,
+      text: e.text,
+      words: [],
+    }));
+    return { wordTimed: false, lineTimed: true, lines };
+  }
+
+  /**
+   * Plain lyrics text → the shared model (untimed). Keeps blank lines between verses,
+   * drops leading/trailing blanks. Right-to-left text is saved exactly as Tidal sends
+   * it (LRC/TXT have no way to mark direction).
+   * @param {string} text
+   * @returns {{wordTimed:boolean,lineTimed:boolean,lines:object[]}|null}
+   */
+  function parseStaticText(text) {
+    const rows = String(text || '')
+      .split(/\r\n|\r|\n/)
+      .map((l) => l.trimEnd());
+    while (rows.length && !rows[0]) rows.shift();
+    while (rows.length && !rows[rows.length - 1]) rows.pop();
+    if (!rows.length) return null;
+    return {
+      wordTimed: false,
+      lineTimed: false,
+      lines: rows.map((t) => ({ begin: 0, end: 0, text: t, words: [] })),
+    };
+  }
+
+  /**
+   * Choose what to write for one track from the raw `{ text, lrc }` Tidal sent.
+   * 'line' → synced .lrc when Tidal has timing, else falls back to static; 'static'
+   * → .txt (built from the timed lines when Tidal sent no plain text).
+   * @param {{text?:string, lrc?:string}} raw
+   * @param {'line'|'static'} tier
+   * @returns {{text:string, ext:string, kind:'line'|'static'}|null}
+   */
+  function pickTidalLyrics(raw, tier) {
+    if (!raw) return null;
+    const timed = raw.lrc ? parseLrc(raw.lrc) : null;
+    if (tier !== 'static' && timed)
+      return { text: lyricsToLineLrc(timed), ext: 'lrc', kind: 'line' };
+    const plain = parseStaticText(raw.text) || (timed && parseStaticText(lyricsToPlain(timed)));
+    if (plain) return { text: lyricsToPlain(plain), ext: 'txt', kind: 'static' };
+    return null;
+  }
+
+  /** The storefront to ask for: the player's real one when seen, else the setting. */
+  function lyricsCountry() {
+    return capturedCountry || settings.country;
+  }
+
+  /**
+   * GET one lyrics URL with the captured token. Refuses (before any request) any URL
+   * that is not on LYRICS_HOSTS, so the token can only ever go to Tidal.
+   * A 401 means the token expired: it is forgotten so the player's next request
+   * supplies a fresh one.
+   */
+  async function lyricsGet(url, extraHeaders) {
+    if (!capturedToken) throw Object.assign(new Error('no session'), { status: 'login' });
+    if (!allowedTidalUrl(url, LYRICS_HOSTS))
+      throw Object.assign(new Error('blocked host'), { status: 'blocked' });
+    try {
+      return await fetchJson(url, {
+        headers: { Authorization: `Bearer ${capturedToken}`, ...extraHeaders },
+      });
+    } catch (err) {
+      if (err && err.status === 401) capturedToken = null;
+      throw err;
+    }
+  }
+
+  /** v2 (what Tidal's web player uses now). `data: []` / no `included` = no lyrics. */
+  async function fetchLyricsV2(trackId) {
+    const url =
+      `${LYRICS_V2}/tracks/${encodeURIComponent(trackId)}/relationships/lyrics` +
+      `?include=lyrics&countryCode=${encodeURIComponent(lyricsCountry())}`;
+    const body = await lyricsGet(url, { Accept: 'application/vnd.api+json' });
+    const item = Array.isArray(body && body.included)
+      ? body.included.find((x) => x && x.type === 'lyrics')
+      : null;
+    const a = item && item.attributes;
+    if (!a || (a.technicalStatus && a.technicalStatus !== 'OK')) return null;
+    const text = typeof a.text === 'string' ? a.text : '';
+    const lrc = typeof a.lrcText === 'string' ? a.lrcText : '';
+    return text || lrc ? { text, lrc } : null;
+  }
+
+  /** v1 (older, still working): `lyrics` = plain text, `subtitles` = LRC. */
+  async function fetchLyricsV1(trackId) {
+    const url =
+      `${API}/tracks/${encodeURIComponent(trackId)}/lyrics` +
+      `?countryCode=${encodeURIComponent(lyricsCountry())}&deviceType=BROWSER`;
+    const body = await lyricsGet(url, { 'X-Tidal-Token': TOKEN });
+    const text = body && typeof body.lyrics === 'string' ? body.lyrics : '';
+    const lrc = body && typeof body.subtitles === 'string' ? body.subtitles : '';
+    return text || lrc ? { text, lrc } : null;
+  }
+
+  /**
+   * Fetch one track's raw lyrics: v2 first; v1 only when v2 fails outright (network
+   * error, timeout, 5xx or an unreadable reply). A clean "no lyrics" (404, empty
+   * list) is NOT retried, and neither are 401/403/429 (the answer would be the
+   * same). Resolves null for "no lyrics"; rejects with `err.status` otherwise.
+   * @returns {Promise<{text:string,lrc:string}|null>}
+   */
+  async function fetchTidalLyrics(trackId) {
+    try {
+      return await fetchLyricsV2(trackId);
+    } catch (err) {
+      const st = err && err.status;
+      if (st === 404) return null;
+      if (st === 401 || st === 403 || st === 429 || st === 'login' || st === 'blocked') throw err;
+    }
+    try {
+      return await fetchLyricsV1(trackId);
+    } catch (err) {
+      if (err && err.status === 404) return null;
+      throw err;
+    }
+  }
+
+  /** One track: fetch, then choose the file (see pickTidalLyrics). */
+  async function trackLyrics(t, tier) {
+    return pickTidalLyrics(await fetchTidalLyrics(t.id), tier);
+  }
+
+  /**
+   * Download the entity's lyrics in `tier` ('line'|'static'). Several files become a
+   * ZIP; a lone file downloads directly. Tracks with no lyrics are skipped, one
+   * failing track never stops the rest, and EVERY outcome ends in a toast. Logs hold
+   * counts, ids and status codes only — never lyric text, never the token.
+   */
+  async function downloadLyrics(model, tier) {
+    const tierLabel = { line: 'line-by-line', static: 'static' }[tier];
+    try {
+      const tracks = model.tracks.filter((t) => t.id);
+      if (!tracks.length) return toast('No tracks to fetch lyrics for');
+      if (!capturedToken)
+        return toast(
+          'Log in to Tidal. If you are logged in, play or open anything once, then try again.',
+        );
+      toast(`Fetching ${tierLabel} lyrics…`);
+
+      let none = 0;
+      let failed = 0;
+      let expired = 0;
+      let denied = 0;
+      let rateLimited = false;
+      const settled = await pool(tracks, LYRICS_CONCURRENCY, async (t) => {
+        try {
+          const lyr = await trackLyrics(t, tier);
+          if (!lyr) {
+            none++;
+            return null;
+          }
+          return { t, ...lyr };
+        } catch (err) {
+          failed++;
+          const st = err && err.status;
+          if (st === 401 || st === 'login') expired++;
+          if (st === 403) denied++;
+          if (st === 429) rateLimited = true;
+          console.warn(`[Tidal] lyrics ${t.id}: ${st || 'error'}`);
+          return null;
+        }
+      });
+      const out = settled.filter(Boolean);
+      const limitNote = rateLimited ? ' Tidal is rate-limiting — try again shortly.' : '';
+      if (!out.length) {
+        if (expired) return toast('Tidal session refreshed. Try again in a moment.');
+        if (denied && !none)
+          return toast(
+            "Tidal didn't allow lyrics for this account (a paid subscription is needed).",
+          );
+        if (failed && !none) return toast(`Lyrics failed for all ${failed} track(s).${limitNote}`);
+        return toast(`No lyrics returned for this release (see console for status).${limitNote}`);
+      }
+      const fellBack = out.some((r) => tier === 'line' && r.kind === 'static');
+      const note =
+        (fellBack ? ' (some had no timing and were saved as static)' : '') +
+        (failed ? ` — ${failed} failed.${limitNote}` : '');
+
+      // Counts only — never lyrics.
+      const tally = out.reduce((m, r) => ((m[r.kind] = (m[r.kind] || 0) + 1), m), {});
+      console.log(
+        `[Tidal] lyrics: ${out.length}/${tracks.length} tracks — ` +
+          `line=${tally.line || 0} static=${tally.static || 0}`,
+      );
+
+      const files = out.map((r) => ({ name: `${lyricsFileStem(r.t)}.${r.ext}`, text: r.text }));
+      const saveFile = (f) =>
+        downloadBlob(new Blob([f.text], { type: 'text/plain;charset=utf-8' }), f.name);
+
+      if (files.length === 1) {
+        saveFile(files[0]);
+        return toast(`Lyrics saved ✓${note}`);
+      }
+      const tag = tierLabel.replace(/[^a-z]/gi, '');
+      let blob;
+      try {
+        blob = buildStoreZip(files);
+      } catch (zipErr) {
+        // The synchronous builder should not throw; last resort is single files.
+        console.warn(`[Tidal] lyrics: ZIP build failed (${zipErr.message}); saving singly`);
+        for (const f of files) saveFile(f);
+        return toast(`Lyrics saved as ${files.length} files${note}`);
+      }
+      console.log(`[Tidal] lyrics: zip ready (${blob.size} bytes), saving`);
+      downloadBlob(blob, `${safeName(model.artist)} - ${safeName(model.name)}_Lyrics_${tag}.zip`);
+      toast(`Lyrics ZIP saved (${out.length} of ${tracks.length} tracks)${note} ✓`);
+    } catch (err) {
+      toast(`Lyrics failed: ${err.message}`);
+    }
   }
 
   // -------------------------------------------------------------------------
@@ -972,6 +1261,15 @@
       font:600 12px/1 system-ui,-apple-system,sans-serif; text-decoration:none; }
     .tde-chip:hover, .tde-btn:hover { background:#000; color:#fff; border-color:#000; }
     .tde-btn.accent { background:#000; color:#fff; border-color:#000; }
+    .tde-dd { position:relative; display:inline-block; }
+    .tde-dd-menu { display:none; position:absolute; z-index:2147483647; top:calc(100% + 4px); left:0;
+      min-width:184px; background:#0a0a0a; color:#f2f2f2; border:1px solid #2a2a2a; border-radius:10px;
+      padding:4px; box-shadow:0 12px 34px rgba(0,0,0,.5); }
+    .tde-dd.open .tde-dd-menu { display:block; }
+    .tde-dd-item { display:block; width:100%; text-align:left; background:none; border:0; color:inherit;
+      padding:7px 11px; border-radius:7px; cursor:pointer; white-space:nowrap;
+      font:13px system-ui,-apple-system,sans-serif; }
+    .tde-dd-item:hover { background:#000; color:#fff; }
     .tde-overlay { position:fixed; inset:0; z-index:2147483647; background:rgba(0,0,0,.6);
       display:flex; align-items:flex-start; justify-content:center; padding:5vh 12px; }
     .tde-panel { width:760px; max-width:96vw; max-height:90vh; overflow:auto; background:#0a0a0a;
@@ -988,6 +1286,8 @@
     .tde-foot { margin-top:10px; font-size:11px; color:#777; }
     @media (prefers-color-scheme: light) {
       .tde-panel { background:#fff; color:#1a1a1a; border-color:#ddd; }
+      .tde-dd-menu { background:#fff; color:#1a1a1a; border-color:#ddd; }
+      .tde-dd-item:hover { background:#000; color:#fff; }
       .tde-table th { background:#fff; color:#666; } .tde-table th, .tde-table td { border-bottom-color:#eee; }
       .tde-panel h3, .tde-row b, .tde-foot { color:#666; }
     }
@@ -1033,6 +1333,66 @@
     return null;
   }
 
+  /** Invoke a control's action, surfacing any error — including from a rejected
+   *  async action — as a toast, so a failed download can never be silent. */
+  function runAction(fn) {
+    try {
+      Promise.resolve(fn()).catch((err) => toast(`Failed: ${err.message}`));
+    } catch (err) {
+      toast(`Failed: ${err.message}`);
+    }
+  }
+
+  /** Generic action control: a single button when there's one option, else a
+   *  dropdown (▾) listing them. `opts` is [[label, fn], …]; returns null if empty.
+   *  `btnClass` styles the trigger for the header (`tde-chip`) or panel (`tde-btn`).
+   *  Shared by the lyrics control (and any other multi-choice action). */
+  function ddControl(btnClass, label, title, opts) {
+    if (!opts.length) return null;
+    if (opts.length === 1) {
+      return el('button', {
+        class: btnClass,
+        text: label,
+        title,
+        onclick: () => runAction(opts[0][1]),
+      });
+    }
+    const wrap = el('div', { class: 'tde-dd' });
+    const trigger = el('button', { class: btnClass, text: `${label} ▾`, title });
+    trigger.addEventListener('click', (e) => {
+      e.stopPropagation();
+      wrap.classList.toggle('open');
+    });
+    const menu = el('div', { class: 'tde-dd-menu' });
+    for (const [lbl, fn] of opts) {
+      menu.append(
+        el('button', {
+          class: 'tde-dd-item',
+          text: lbl,
+          onclick: (e) => {
+            e.stopPropagation();
+            wrap.classList.remove('open');
+            runAction(fn);
+          },
+        }),
+      );
+    }
+    wrap.append(trigger, menu);
+    return wrap;
+  }
+
+  /** Build the "Download Lyrics" dropdown (Line-by-Line / Static; Tidal has no
+   *  word timing). Returns null when the feature is switched off. Shown even before
+   *  a session was captured: the click then explains what to do (see downloadLyrics). */
+  function lyricsControl(model, btnClass) {
+    if (!settings.downloadLyrics) return null;
+    const opts = [
+      ['Line-by-Line Lyrics', () => downloadLyrics(model, 'line')],
+      ['Static Lyrics', () => downloadLyrics(model, 'static')],
+    ];
+    return ddControl(btnClass, 'Download Lyrics', 'Synced (.lrc) or plain (.txt) lyrics', opts);
+  }
+
   function injectHeaderUI(model) {
     const anchor = findTitleAnchor(model.name);
     if (!anchor) return;
@@ -1066,6 +1426,7 @@
       row.append(
         el('button', { class: 'tde-chip', text: 'Harmony ↗', onclick: () => openHarmony(model) }),
       );
+    row.append(lyricsControl(model, 'tde-chip'));
     if (!row.children.length) return;
     (document.querySelector('.tde-badges') || anchor).insertAdjacentElement('afterend', row);
   }
@@ -1150,6 +1511,7 @@
           onclick: () => openHarmony(model),
         }),
       );
+    actions.append(lyricsControl(model, 'tde-btn'));
     actions.append(
       el('button', {
         class: 'tde-btn',
@@ -1206,7 +1568,9 @@
     panel.append(
       el('div', {
         class: 'tde-foot',
-        text: 'Data from Tidal · ISRC/UPC for MusicBrainz & MagicISRC',
+        text:
+          'Data from Tidal · ISRC/UPC for MusicBrainz & MagicISRC' +
+          (settings.downloadLyrics ? ' · Lyrics © their owners, via Tidal, for personal use' : ''),
       }),
     );
     document.body.append(overlay);
@@ -1264,6 +1628,9 @@
       ),
       addCmd('harmonyLookup', `Integrate Harmony lookup: ${on(settings.harmonyLookup)}`, () =>
         toggle('harmonyLookup', 'Harmony lookup'),
+      ),
+      addCmd('downloadLyrics', `Download Lyrics button: ${on(settings.downloadLyrics)}`, () =>
+        toggle('downloadLyrics', 'Download Lyrics button'),
       ),
       addCmd('country', `Country code: ${settings.country}`, () => {
         const v = window.prompt('Tidal country code (e.g. US, GB, DE):', settings.country);
@@ -1396,6 +1763,10 @@
     hookHistory('replaceState');
     window.addEventListener('popstate', onRoute);
     setInterval(onRoute, 1500);
+    // Close any open dropdown (Download Lyrics) when clicking elsewhere on the page.
+    document.addEventListener('click', () => {
+      document.querySelectorAll('.tde-dd.open').forEach((d) => d.classList.remove('open'));
+    });
     rebuildMenu();
     ensureLauncher();
     onRoute();
