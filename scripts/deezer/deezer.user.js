@@ -58,11 +58,40 @@
 //      since Deezer's API usually returns clean digits, but the helper is shared
 //      verbatim with the sibling scripts that do see human-formatted barcodes.
 //
-//  SCOPE: this uses only the public catalog API. Two things it does NOT cover live
-//  only on Deezer's INTERNAL endpoints (which need a logged-in session) and are
-//  planned follow-ups: audio-quality/lossless flags (gw-light `FILESIZE_FLAC`) and
-//  synchronized/word-by-word lyrics (pipe.deezer.com GraphQL). The public
-//  `contributors` are mainly performers, not full songwriter credits.
+//  SCOPE: the catalog data above uses only the public API. Audio-quality/lossless
+//  flags (gw-light `FILESIZE_FLAC`) live on Deezer's INTERNAL endpoints and are a
+//  planned follow-up; the public `contributors` are mainly performers, not full
+//  songwriter credits.
+//
+//  LYRICS — how it works (off by default; menu toggle "Download Lyrics button")
+//  ---------------------------------------------------------------------------
+//    • TOKEN — lyrics come from Deezer's GraphQL endpoint (pipe.deezer.com), which
+//      wants a short-lived JWT (a signed login token) as `Authorization: Bearer`.
+//      The script gets it from `auth.deezer.com/login/renew` with a plain page
+//      fetch (credentials: 'include'), so the browser sends the user's OWN Deezer
+//      cookies. If the user is logged out AND has switched on "Lyrics when logged
+//      out (anonymous token)", it falls back to `auth.deezer.com/login/anonymous`.
+//      That anonymous route is UNOFFICIAL: it is a separate, off-by-default toggle
+//      and switching it on shows a warning that support is not guaranteed.
+//      The token lives in memory only (about 5 minutes), is never saved with
+//      GM_setValue, never logged, and is only ever sent to pipe.deezer.com.
+//    • REQUEST — one POST per track: `GetLyrics(trackId)`; the single reply carries
+//      all three tiers: word-by-word (`synchronizedWordByWordLines`), line-by-line
+//      (`synchronizedLines`) and plain `text`. Both sides are page fetches with a
+//      15 second limit (fetchJson); no @connect is needed because Deezer allows its
+//      own player origin. At most 4 tracks are fetched at once (rate limiting).
+//    • TIERS — the menu picks Word-by-Word, Line-by-Line or Static. Each track falls
+//      back word → line → static to what it really has. A timed tier whose last line
+//      ends more than 2 seconds after the track's length is treated as broken and
+//      skipped. Deezer's word entries carry NO spaces, so parseDeezerLyrics adds a
+//      trailing space to every word but the last in a line; the shared writers
+//      (copied from ITAM) then produce enhanced "A2" LRC: [mm:ss.xx]<mm:ss.xx>word …
+//    • OUTPUT — .lrc (word or line) or .txt per track, named
+//      "<disc> - <NN> - <title>"; more than one file becomes a store-only ZIP. If
+//      "Word-by-Word also saves raw .json" is on, the untouched word-timing data is
+//      saved next to each word .lrc.
+//    • PRIVACY — lyric text goes only into downloaded files, never into the page,
+//      the console or "Copy as JSON". Lyrics are licensed content: personal use only.
 //
 //  Every feature is independently toggleable from the userscript-manager menu (live
 //  labels). Deezer is a single-page app, so a route observer re-runs the header
@@ -105,6 +134,9 @@
     showCredits: true, // FEATURE: contributors (artists/credits) in the panel
     coverArt: true, // FEATURE: cover-art download button
     harmonyLookup: true, // FEATURE: Harmony cross-service lookup
+    downloadLyrics: false, // FEATURE: Download Lyrics dropdown (OFF by default — opt in)
+    lyricsAnonymous: false, // FEATURE: logged-out lyrics via Deezer's anonymous token (unofficial, OFF)
+    lyricsRawJson: false, // FEATURE: Word-by-Word also saves the raw word-timing .json (OFF)
   };
   const settings = loadSettings();
 
@@ -675,6 +707,339 @@
   }
 
   // -------------------------------------------------------------------------
+  //  Section 3b — Deezer lyrics (auth.deezer.com + pipe.deezer.com GraphQL)
+  // -------------------------------------------------------------------------
+
+  const AUTH_RENEW_URL = 'https://auth.deezer.com/login/renew?jo=p&rto=c&i=c';
+  const AUTH_ANON_URL = 'https://auth.deezer.com/login/anonymous?jo=p&rto=c&i=c';
+  const PIPE_URL = 'https://pipe.deezer.com/api';
+  const JWT_TTL_MS = 5 * 60 * 1000; // re-use a token for ~5 minutes
+  const LYRICS_CONCURRENCY = 4; // tracks fetched side by side
+  const LYRICS_SLACK_SEC = 2; // timing may overrun the track length by this much
+
+  /** The one GraphQL query we send. Kept in a single constant because Deezer may
+   *  change its schema; if lyrics suddenly fail with a GraphQL validation error,
+   *  this string is the place to fix. `milliseconds`/`duration`/`start`/`end` are
+   *  all in MILLISECONDS; `lrcTimestamp` is display text we ignore. */
+  const LYRICS_QUERY =
+    'query GetLyrics($trackId: String!) { track(trackId: $trackId) { id lyrics { id text ' +
+    'copyright writers synchronizedLines { lrcTimestamp line milliseconds duration } ' +
+    'synchronizedWordByWordLines { start end words { start end word } } } } }';
+
+  /** Shown when the user switches the anonymous-token toggle on. */
+  const ANON_WARNING =
+    'Lyrics for logged-out users use an anonymous Deezer token. This is unofficial: ' +
+    'Deezer has not documented it, it may stop working at any time, and support is not guaranteed. ' +
+    'Lyrics are licensed content, for personal use only.';
+
+  // The login token. Memory only — never persisted, never logged.
+  let jwtState = { jwt: null, expires: 0, anonymous: false };
+  let jwtInflight = null; // one token request at a time, shared by all tracks
+
+  /** Get a fresh token: logged-in first, anonymous only if the user allowed it. */
+  async function mintJwt() {
+    let jwt = null;
+    let anonymous = false;
+    try {
+      // Plain page fetch on purpose: the user's own cookies must travel with it,
+      // which GM_xmlhttpRequest cannot be trusted to do. POST with an empty body.
+      const data = await fetchJson(AUTH_RENEW_URL, { method: 'POST', credentials: 'include' });
+      jwt = (data && data.jwt) || null;
+    } catch (err) {
+      console.log(`[Deezer] lyrics login/renew: ${err.status || err.message}`);
+    }
+    if (!jwt && settings.lyricsAnonymous) {
+      try {
+        const data = await fetchJson(AUTH_ANON_URL, { credentials: 'omit' });
+        jwt = (data && data.jwt) || null;
+        anonymous = !!jwt;
+      } catch (err) {
+        console.log(`[Deezer] lyrics login/anonymous: ${err.status || err.message}`);
+      }
+    }
+    if (!jwt) throw Object.assign(new Error('login required'), { status: 'login' });
+    jwtState = { jwt, expires: Date.now() + JWT_TTL_MS, anonymous };
+    return jwt;
+  }
+
+  /** Token for the lyrics calls. Pass the token that just got rejected as `staleJwt`
+   *  to force a replacement — unless another track already replaced it, in which
+   *  case the newer one is returned without another request. */
+  function getLyricsJwt(staleJwt) {
+    if (jwtState.jwt && jwtState.jwt !== staleJwt && Date.now() < jwtState.expires)
+      return Promise.resolve(jwtState.jwt);
+    if (!jwtInflight)
+      jwtInflight = mintJwt().finally(() => {
+        jwtInflight = null;
+      });
+    return jwtInflight;
+  }
+
+  /** Forget the cached token (e.g. when the anonymous toggle changes). */
+  function resetLyricsJwt() {
+    jwtState = { jwt: null, expires: 0, anonymous: false };
+  }
+
+  /** The error "types" in a GraphQL reply. Deezer puts them in `type` or in
+   *  `extensions.type` depending on the error, so both are read. */
+  function graphqlErrorTypes(body) {
+    const out = [];
+    for (const e of (body && body.errors) || []) {
+      if (e && e.type) out.push(String(e.type));
+      if (e && e.extensions && e.extensions.type) out.push(String(e.extensions.type));
+    }
+    return out;
+  }
+
+  /**
+   * Fetch one track's lyrics object from pipe.deezer.com.
+   * Returns the raw `lyrics` object, or null when the track simply has none
+   * (LyricsNotFoundError / TrackNotFoundError / `lyrics: null`). An expired or
+   * invalid token is replaced once and the call retried once. Anything else
+   * throws; `err.status` holds the HTTP status, 'timeout' or 'network' if known.
+   */
+  async function fetchDeezerLyrics(trackId) {
+    let jwt = await getLyricsJwt();
+    for (let attempt = 0; ; attempt++) {
+      let body;
+      try {
+        body = await fetchJson(PIPE_URL, {
+          method: 'POST',
+          credentials: 'omit',
+          headers: { Authorization: `Bearer ${jwt}`, 'Content-Type': 'application/json' },
+          body: JSON.stringify({
+            operationName: 'GetLyrics',
+            variables: { trackId: String(trackId) },
+            query: LYRICS_QUERY,
+          }),
+        });
+      } catch (err) {
+        if (err.status === 401 && attempt === 0) {
+          jwt = await getLyricsJwt(jwt);
+          continue;
+        }
+        throw err;
+      }
+      const lyrics = body && body.data && body.data.track && body.data.track.lyrics;
+      const types = graphqlErrorTypes(body);
+      if (lyrics) return lyrics;
+      if (types.some((t) => t === 'LyricsNotFoundError' || t === 'TrackNotFoundError')) return null;
+      if (types.some((t) => t === 'JwtTokenExpiredError' || t === 'JwtTokenInvalidError')) {
+        if (attempt === 0) {
+          jwt = await getLyricsJwt(jwt);
+          continue;
+        }
+        throw Object.assign(new Error('login token rejected'), { status: 'token' });
+      }
+      if (body && body.errors && body.errors.length)
+        throw new Error(`GraphQL error (${types.join(',') || 'unknown'})`);
+      return null; // no errors, no lyrics → none
+    }
+  }
+
+  /** Milliseconds (number or numeric string) → seconds. */
+  const msToSec = (v) => (Number(v) || 0) / 1000;
+
+  /** The last timed line ends more than a couple of seconds after the track's own
+   *  length → the timing belongs to another version; don't trust that tier. */
+  function timingOverruns(model, durationSec) {
+    if (!model || !(durationSec > 0)) return false;
+    const end = model.lines.reduce((m, l) => Math.max(m, l.end || l.begin || 0), 0);
+    return end > durationSec + LYRICS_SLACK_SEC;
+  }
+
+  /**
+   * Turn Deezer's `lyrics` object into the shared model, one per tier:
+   *   { word, line, static }  — each a model {wordTimed,lineTimed,lines} or null.
+   * `durationSec` (the track length) enables the overrun sanity check.
+   */
+  function parseDeezerLyrics(raw, durationSec) {
+    const out = { word: null, line: null, static: null };
+    if (!raw) return out;
+
+    // WORD tier. Words arrive without spaces: trim each, drop empties, then add a
+    // trailing space to every word except the last of the line.
+    if (Array.isArray(raw.synchronizedWordByWordLines)) {
+      const lines = [];
+      for (const ln of raw.synchronizedWordByWordLines) {
+        const words = [];
+        for (const w of (ln && ln.words) || []) {
+          const text = String((w && w.word) ?? '').trim();
+          if (text) words.push({ begin: msToSec(w.start), end: msToSec(w.end), text });
+        }
+        if (!words.length) continue;
+        words.forEach((w, i) => {
+          if (i < words.length - 1) w.text += ' ';
+        });
+        lines.push({
+          begin: words[0].begin,
+          end: words[words.length - 1].end,
+          text: words
+            .map((w) => w.text)
+            .join('')
+            .trim(),
+          words,
+        });
+      }
+      if (lines.length) out.word = { wordTimed: true, lineTimed: true, lines };
+    }
+
+    // LINE tier: use milliseconds + duration (lrcTimestamp is display text only).
+    if (Array.isArray(raw.synchronizedLines)) {
+      const lines = [];
+      for (const ln of raw.synchronizedLines) {
+        const text = String((ln && ln.line) ?? '').trim();
+        if (!text) continue;
+        const begin = msToSec(ln.milliseconds);
+        lines.push({ begin, end: begin + msToSec(ln.duration), text, words: [] });
+      }
+      lines.sort((a, b) => a.begin - b.begin);
+      if (lines.length) out.line = { wordTimed: false, lineTimed: true, lines };
+    }
+
+    if (timingOverruns(out.word, durationSec)) out.word = null;
+    if (timingOverruns(out.line, durationSec)) out.line = null;
+
+    // STATIC tier: the plain text; if absent, reuse the best timed tier's text.
+    let texts = [];
+    if (typeof raw.text === 'string' && raw.text.trim())
+      texts = raw.text
+        .trim()
+        .split(/\r?\n/)
+        .map((x) => x.trim());
+    else if (out.line || out.word) texts = (out.line || out.word).lines.map((l) => l.text);
+    if (texts.length)
+      out.static = {
+        wordTimed: false,
+        lineTimed: false,
+        lines: texts.map((text) => ({ begin: 0, end: 0, text, words: [] })),
+      };
+    return out;
+  }
+
+  /**
+   * Resolve one track's lyrics in the requested tier, FALLING BACK to the best
+   * format the track really has: word → line → static. Returns
+   * { text, ext, kind, rawWords } (`kind` = what was produced, `rawWords` = the
+   * untouched word-timing array when the raw .json option wants it) or null when
+   * the track has no lyrics.
+   */
+  async function trackLyrics(t, tier) {
+    const raw = await fetchDeezerLyrics(t.id);
+    if (!raw) return null;
+    const parsed = parseDeezerLyrics(raw, t.duration);
+    if (tier === 'word' && parsed.word)
+      return {
+        text: lyricsToWordLrc(parsed.word),
+        ext: 'lrc',
+        kind: 'word',
+        rawWords: settings.lyricsRawJson ? raw.synchronizedWordByWordLines : null,
+      };
+    if (tier !== 'static' && parsed.line)
+      return { text: lyricsToLineLrc(parsed.line), ext: 'lrc', kind: 'line', rawWords: null };
+    if (parsed.static)
+      return { text: lyricsToPlain(parsed.static), ext: 'txt', kind: 'static', rawWords: null };
+    return null;
+  }
+
+  /**
+   * Download the entity's lyrics in `tier` ('word'|'line'|'static'). Several files
+   * (an album, or one word-synced song with its raw .json) become a ZIP; a lone
+   * file downloads directly. Each track falls back independently (see trackLyrics),
+   * tracks with no lyrics are skipped, one failing track never stops the rest, and
+   * EVERY outcome ends in a toast. Logs hold counts and ids only — never lyric text
+   * and never the token.
+   */
+  async function downloadLyrics(model, tier) {
+    const tierLabel = { word: 'word-by-word', line: 'line-by-line', static: 'static' }[tier];
+    try {
+      const tracks = model.tracks.filter((t) => t.id);
+      if (!tracks.length) return toast('No tracks to fetch lyrics for');
+      // Get the token up front so a logged-out user gets one clear message.
+      try {
+        await getLyricsJwt();
+      } catch (err) {
+        if (err.status === 'login')
+          return toast(
+            settings.lyricsAnonymous
+              ? 'Could not get a Deezer lyrics token (logged out and the anonymous route failed)'
+              : 'Log in to Deezer to download lyrics',
+          );
+        throw err;
+      }
+      toast(`Fetching ${tierLabel} lyrics…${jwtState.anonymous ? ' (anonymous, unofficial)' : ''}`);
+
+      let none = 0;
+      let failed = 0;
+      let rateLimited = false;
+      const settled = await pool(tracks, LYRICS_CONCURRENCY, async (t) => {
+        try {
+          const lyr = await trackLyrics(t, tier);
+          if (!lyr) {
+            none++;
+            return null;
+          }
+          return { t, ...lyr };
+        } catch (err) {
+          failed++;
+          if (err.status === 403 || err.status === 429) rateLimited = true;
+          console.warn(`[Deezer] lyrics ${t.id}: ${err.status || err.message}`);
+          return null;
+        }
+      });
+      const out = settled.filter(Boolean);
+      const limitNote = rateLimited ? ' Deezer is rate-limiting — try again shortly.' : '';
+      if (!out.length) {
+        if (failed && !none) return toast(`Lyrics failed for all ${failed} track(s).${limitNote}`);
+        return toast(`No lyrics returned for this release (see console for status).${limitNote}`);
+      }
+      const fellBack = new Set();
+      for (const r of out)
+        if ((TIER_RANK[r.kind] || 0) < (TIER_RANK[tier] || 0)) fellBack.add(r.kind);
+      const note =
+        (fellBack.size ? ` (some fell back to ${[...fellBack].sort().join(' / ')})` : '') +
+        (failed ? ` — ${failed} failed.${limitNote}` : '');
+
+      // Counts only — never lyrics — so a word→line downgrade is observable.
+      const tally = out.reduce((m, r) => ((m[r.kind] = (m[r.kind] || 0) + 1), m), {});
+      console.log(
+        `[Deezer] lyrics: ${out.length}/${tracks.length} tracks — ` +
+          `word=${tally.word || 0} line=${tally.line || 0} static=${tally.static || 0}`,
+      );
+
+      const files = [];
+      for (const r of out) {
+        const stem = lyricsFileStem(r.t);
+        files.push({ name: `${stem}.${r.ext}`, text: r.text });
+        if (tier === 'word' && r.kind === 'word' && r.rawWords)
+          files.push({ name: `${stem}.json`, text: JSON.stringify(r.rawWords, null, 2) });
+      }
+      const saveFile = (f) =>
+        downloadBlob(new Blob([f.text], { type: 'text/plain;charset=utf-8' }), f.name);
+
+      if (files.length === 1) {
+        saveFile(files[0]);
+        return toast(`Lyrics saved ✓${note}`);
+      }
+      const tag = tierLabel.replace(/[^a-z]/gi, '');
+      let blob;
+      try {
+        blob = buildStoreZip(files);
+      } catch (zipErr) {
+        // The synchronous builder should not throw; last resort is single files.
+        console.warn(`[Deezer] lyrics: ZIP build failed (${zipErr.message}); saving singly`);
+        for (const f of files) saveFile(f);
+        return toast(`Lyrics saved as ${files.length} files${note}`);
+      }
+      console.log(`[Deezer] lyrics: zip ready (${blob.size} bytes), saving`);
+      downloadBlob(blob, `${safeName(model.artist)} - ${safeName(model.name)}_Lyrics_${tag}.zip`);
+      toast(`Lyrics ZIP saved (${out.length} of ${tracks.length} tracks)${note} ✓`);
+    } catch (err) {
+      toast(`Lyrics failed: ${err.message}`);
+    }
+  }
+
+  // -------------------------------------------------------------------------
   //  Section 4 — page detection
   // -------------------------------------------------------------------------
 
@@ -710,6 +1075,11 @@
       padding:7px 11px; border-radius:7px; cursor:pointer; white-space:nowrap;
       font:13px system-ui,-apple-system,sans-serif; }
     .dze-dd-item:hover { background:#a238ff; color:#fff; }
+    .dze-notice { position:fixed; top:16px; left:50%; transform:translateX(-50%); z-index:2147483647;
+      width:520px; max-width:92vw; background:#3a2a00; color:#ffe9b0; border:1px solid #a27b00;
+      border-radius:10px; padding:10px 14px; font:13px/1.45 system-ui,-apple-system,sans-serif;
+      box-shadow:0 8px 24px rgba(0,0,0,.5); }
+    .dze-notice .dze-close { color:#ffe9b0; }
     .dze-overlay { position:fixed; inset:0; z-index:2147483647; background:rgba(0,0,0,.6);
       display:flex; align-items:flex-start; justify-content:center; padding:5vh 12px; }
     .dze-panel { width:760px; max-width:96vw; max-height:90vh; overflow:auto; background:#16161d;
@@ -812,6 +1182,33 @@
     return wrap;
   }
 
+  /** Show a visible on-page warning box (used when the user opts in to something
+   *  unofficial). Built with textContent only; closes on click and after 25 s. */
+  function showNotice(text) {
+    document.querySelector('.dze-notice')?.remove();
+    const box = el(
+      'div',
+      { class: 'dze-notice', role: 'alert' },
+      el('button', { class: 'dze-close', text: '×', title: 'Close', onclick: () => box.remove() }),
+      el('b', { text: 'Deezer Enhancer — please note' }),
+      el('div', { text }),
+    );
+    document.body.append(box);
+    setTimeout(() => box.remove(), 25000);
+  }
+
+  /** Build the "Download Lyrics" dropdown (Word-by-Word / Line-by-Line / Static).
+   *  Returns null when the feature is switched off. */
+  function lyricsControl(model, btnClass) {
+    if (!settings.downloadLyrics) return null;
+    const opts = [
+      ['Word-by-Word Lyrics', () => downloadLyrics(model, 'word')],
+      ['Line-by-Line Lyrics', () => downloadLyrics(model, 'line')],
+      ['Static Lyrics', () => downloadLyrics(model, 'static')],
+    ];
+    return ddControl(btnClass, 'Download Lyrics', 'Word-by-word / synced / plain lyrics', opts);
+  }
+
   function injectHeaderUI(model) {
     if (document.querySelector('.dze-actions')) return;
     const anchor = findTitleAnchor(model.name);
@@ -833,6 +1230,8 @@
           onclick: () => downloadCoverArt(model),
         }),
       );
+    const lyrChip = lyricsControl(model, 'dze-chip');
+    if (lyrChip) row.append(lyrChip);
     if (settings.harmonyLookup && model.kind === 'album')
       row.append(
         el('button', { class: 'dze-chip', text: 'Harmony ↗', onclick: () => openHarmony(model) }),
@@ -910,6 +1309,8 @@
           onclick: () => downloadCoverArt(model),
         }),
       );
+    const lyrBtn = lyricsControl(model, 'dze-btn');
+    if (lyrBtn) actions.append(lyrBtn);
     if (settings.harmonyLookup && model.kind === 'album')
       actions.append(
         el('button', {
@@ -971,7 +1372,9 @@
     panel.append(
       el('div', {
         class: 'dze-foot',
-        text: 'Data from Deezer (public API) · ISRC/UPC for MusicBrainz & MagicISRC',
+        text:
+          'Data from Deezer (public API) · ISRC/UPC for MusicBrainz & MagicISRC' +
+          (settings.downloadLyrics ? ' · Lyrics © their owners, via Deezer, for personal use' : ''),
       }),
     );
     document.body.append(overlay);
@@ -1004,13 +1407,14 @@
     menuIds = buildMenu();
     menuBuilt = true;
   }
-  function toggle(key, label) {
+  function toggle(key, label, reload = true) {
     saveSetting(key, !settings[key]);
     rebuildMenu();
-    toast(`${label} ${settings[key] ? 'on' : 'off'} — reload to apply`);
+    toast(`${label} ${settings[key] ? 'on' : 'off'}${reload ? ' — reload to apply' : ''}`);
   }
   function buildMenu() {
     const on = (v) => (v ? 'on' : 'off');
+    const need = settings.downloadLyrics ? '' : ' (needs Download Lyrics)'; // dependent toggles
     return [
       addCmd('showBarcodeIsrc', `Show barcode (UPC) & ISRCs: ${on(settings.showBarcodeIsrc)}`, () =>
         toggle('showBarcodeIsrc', 'Barcode & ISRCs'),
@@ -1023,6 +1427,23 @@
       ),
       addCmd('harmonyLookup', `Integrate Harmony lookup: ${on(settings.harmonyLookup)}`, () =>
         toggle('harmonyLookup', 'Harmony lookup'),
+      ),
+      addCmd('downloadLyrics', `Download Lyrics button: ${on(settings.downloadLyrics)}`, () =>
+        toggle('downloadLyrics', 'Download Lyrics button'),
+      ),
+      addCmd(
+        'lyricsAnonymous',
+        `Lyrics when logged out (anonymous token, unofficial)${need}: ${on(settings.lyricsAnonymous)}`,
+        () => {
+          toggle('lyricsAnonymous', 'Lyrics when logged out', false);
+          resetLyricsJwt();
+          if (settings.lyricsAnonymous) showNotice(ANON_WARNING);
+        },
+      ),
+      addCmd(
+        'lyricsRawJson',
+        `Word-by-Word also saves raw .json${need}: ${on(settings.lyricsRawJson)}`,
+        () => toggle('lyricsRawJson', 'Raw word-timing .json', false),
       ),
     ];
   }
