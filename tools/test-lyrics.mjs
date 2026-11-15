@@ -1,4 +1,6 @@
-// Offline tests for the lyrics + internal-data code in scripts/deezer/deezer.user.js.
+// Offline tests for the lyrics code in scripts/deezer/deezer.user.js (word/line/static
+// lyrics, internal-data layer) and scripts/tidal/tidal.user.js (LRC parser, lyrics
+// requests, session-capture hook).
 // Run: node tools/test-lyrics.mjs   (or: npm test)
 //
 // WHY THIS FILE EXISTS: the userscripts ship verbatim with no build step, so there
@@ -21,8 +23,11 @@ import { fileURLToPath } from 'node:url';
 
 const ROOT = join(dirname(fileURLToPath(import.meta.url)), '..');
 const DEEZER_PATH = join(ROOT, 'scripts/deezer/deezer.user.js');
+const TIDAL_PATH = join(ROOT, 'scripts/tidal/tidal.user.js');
 const SRC = readFileSync(DEEZER_PATH, 'utf8');
 const LINES = SRC.split('\n');
+const TIDAL_SRC = readFileSync(TIDAL_PATH, 'utf8');
+const TIDAL_LINES = TIDAL_SRC.split('\n');
 
 // ---------------------------------------------------------------------------
 //  Extraction: cut a top-level (2-space indented) declaration out of the IIFE.
@@ -30,21 +35,21 @@ const LINES = SRC.split('\n');
 
 /** Return the source text of the top-level declaration called `name`
  *  (function, async function, const or let). Fails loudly when it is missing. */
-function extract(name) {
+function extract(name, lines = LINES) {
   const re = new RegExp(
     `^  (?:async function ${name}\\(|function ${name}\\(|(?:const|let) ${name}\\b)`,
   );
-  const start = LINES.findIndex((l) => re.test(l));
-  assert.ok(start >= 0, `declaration not found in deezer.user.js: ${name}`);
-  const first = LINES[start];
-  const blockStyle = /^ {2}(?:async )?function /.test(first) || /[{(]\s*$/.test(first);
-  for (let j = start; j < LINES.length; j++) {
-    const l = LINES[j];
+  const start = lines.findIndex((l) => re.test(l));
+  assert.ok(start >= 0, `declaration not found in userscript: ${name}`);
+  const first = lines[start];
+  const blockStyle = /^ {2}(?:async )?function /.test(first) || /[{([]\s*$/.test(first);
+  for (let j = start; j < lines.length; j++) {
+    const l = lines[j];
     if (blockStyle) {
-      if (j > start && /^ {2}(?:\}|\};|\}\)\(\);)$/.test(l))
-        return LINES.slice(start, j + 1).join('\n');
+      if (j > start && /^ {2}(?:\}|\};|\}\)\(\);|\]\);|\];)$/.test(l))
+        return lines.slice(start, j + 1).join('\n');
     } else if (/;\s*(\/\/.*)?$/.test(l) && (j === start || /^ {4}/.test(l))) {
-      return LINES.slice(start, j + 1).join('\n');
+      return lines.slice(start, j + 1).join('\n');
     }
   }
   throw new Error(`end of declaration not found: ${name}`);
@@ -52,8 +57,8 @@ function extract(name) {
 
 /** Build a sandbox from the named pieces. `env` supplies the page-side things the
  *  pieces use (settings, fetchJson, …); `exports` lists the names to hand back. */
-function load(names, exports, env = {}) {
-  const body = names.map(extract).join('\n\n');
+function load(names, exports, env = {}, lines = LINES) {
+  const body = names.map((n) => extract(n, lines)).join('\n\n');
   const keys = Object.keys(env);
   const fn = new Function(...keys, `${body}\nreturn { ${exports.join(', ')} };`);
   return fn(...keys.map((k) => env[k]));
@@ -630,6 +635,550 @@ test('secrets and lyric text are never written to the console or GM storage', ()
   for (const k of ['downloadLyrics', 'lyricsAnonymous', 'lyricsRawJson', 'gwEnrich'])
     assert.match(defaults, new RegExp(`${k}: false`));
   for (const k of ['gwLossless', 'gwCredits']) assert.match(defaults, new RegExp(`${k}: true`));
+});
+
+// ---------------------------------------------------------------------------
+//  Tidal: LRC parser, lyrics requests, session-capture hook (made-up data only)
+// ---------------------------------------------------------------------------
+
+const tload = (names, exports, env = {}) => load(names, exports, env, TIDAL_LINES);
+
+const TIDAL_PARSE = [
+  'LRC_STAMP_RE',
+  'LRC_LEAD_RE',
+  'LRC_WORD_TAG_RE',
+  'parseLrc',
+  'parseStaticText',
+  'pickTidalLyrics',
+  'secToLrc',
+  'lyricsToLineLrc',
+  'lyricsToPlain',
+];
+const tparse = () => tload(TIDAL_PARSE, ['parseLrc', 'parseStaticText', 'pickTidalLyrics']);
+
+test('tidal LRC parser: unsorted lines are sorted by time, text trimmed, CRLF ok', () => {
+  const { parseLrc } = tparse();
+  const m = parseLrc(
+    '[00:20.00]Second made-up line\r\n[00:12.34]First made-up line  \r\n[00:30.5]Third\r\n',
+  );
+  assert.equal(m.lineTimed, true);
+  assert.equal(m.wordTimed, false);
+  assert.deepEqual(
+    m.lines.map((l) => [l.begin, l.text]),
+    [
+      [12.34, 'First made-up line'],
+      [20, 'Second made-up line'],
+      [30.5, 'Third'],
+    ],
+  );
+  assert.equal(m.lines[0].end, 20); // a line ends where the next begins
+});
+
+test('tidal LRC parser: several stamps on one line give one entry per stamp, sorted', () => {
+  const { parseLrc } = tparse();
+  const m = parseLrc('[01:02.34][02:18.56]Made-up hook\n[00:05.00]Intro line');
+  assert.deepEqual(
+    m.lines.map((l) => [l.begin, l.text]),
+    [
+      [5, 'Intro line'],
+      [62.34, 'Made-up hook'],
+      [138.56, 'Made-up hook'],
+    ],
+  );
+});
+
+test('tidal LRC parser: [mm:ss.xxx] and [mm:ss] stamps, tag lines skipped, blank timed lines kept', () => {
+  const { parseLrc } = tparse();
+  const m = parseLrc(
+    '[ar:Made Up Artist]\n[ti:Made Up Title]\n[00:01.250]One\n[00:03]\n[00:04.5]Two\n\nnot a lyric line',
+  );
+  assert.deepEqual(
+    m.lines.map((l) => [l.begin, l.text]),
+    [
+      [1.25, 'One'],
+      [3, ''], // instrumental gap kept
+      [4.5, 'Two'],
+    ],
+  );
+});
+
+test('tidal LRC parser: enhanced word tags are stripped; no timed line gives null', () => {
+  const { parseLrc } = tparse();
+  assert.equal(
+    parseLrc('[00:01.00]<00:01.00>Blue <00:01.40>lanterns').lines[0].text,
+    'Blue lanterns',
+  );
+  assert.equal(parseLrc(''), null);
+  assert.equal(parseLrc(null), null);
+  assert.equal(parseLrc('[ar:Nobody]\nplain words only'), null);
+});
+
+test('tidal lyrics choice: line tier writes tidy LRC, static writes text, fallbacks work', () => {
+  const { pickTidalLyrics } = tparse();
+  const raw = {
+    text: 'First made-up line\r\nSecond made-up line\r\n',
+    lrc: '[00:20.00]Second made-up line\n[00:12.34]First made-up line',
+  };
+  const line = pickTidalLyrics(raw, 'line');
+  assert.equal(line.ext, 'lrc');
+  assert.equal(line.kind, 'line');
+  assert.equal(line.text, '[00:12.34]First made-up line\n[00:20.00]Second made-up line');
+  const stat = pickTidalLyrics(raw, 'static');
+  assert.deepEqual([stat.ext, stat.kind], ['txt', 'static']);
+  assert.equal(stat.text, 'First made-up line\nSecond made-up line');
+  // No timing → line request falls back to static.
+  const fb = pickTidalLyrics({ text: 'Only text\n\nVerse two', lrc: '' }, 'line');
+  assert.deepEqual([fb.ext, fb.kind, fb.text], ['txt', 'static', 'Only text\n\nVerse two']);
+  // No plain text → static is built from the timed lines.
+  const fromTimed = pickTidalLyrics({ text: '', lrc: '[00:01.00]Alpha\n[00:02.00]Beta' }, 'static');
+  assert.equal(fromTimed.text, 'Alpha\nBeta');
+  assert.equal(pickTidalLyrics({ text: '  \n', lrc: '' }, 'static'), null);
+  assert.equal(pickTidalLyrics(null, 'line'), null);
+});
+
+const TIDAL_FETCH = [
+  'API',
+  'TOKEN',
+  'LYRICS_V2',
+  'TOKEN_HOSTS',
+  'LYRICS_HOSTS',
+  'capturedToken',
+  'capturedCountry',
+  'allowedTidalUrl',
+  'lyricsCountry',
+  'lyricsGet',
+  'fetchLyricsV2',
+  'fetchLyricsV1',
+  'fetchTidalLyrics',
+];
+/** Fake network for the lyrics requests. `route(url, init)` returns a body or throws. */
+function tidalFetchEnv(route, { token = 'TESTTOKEN123', country = null } = {}) {
+  const calls = [];
+  const fetchJson = async (url, init = {}) => {
+    calls.push({ url, init });
+    return route(url, init);
+  };
+  const mod = tload(
+    TIDAL_FETCH,
+    [
+      'fetchTidalLyrics',
+      'setToken: (v) => { capturedToken = v; }',
+      'getToken: () => capturedToken',
+      'setCountry: (v) => { capturedCountry = v; }',
+    ],
+    {
+      fetchJson,
+      settings: { country: 'US' },
+      location: { href: 'https://listen.tidal.com/' },
+      URL,
+    },
+  );
+  mod.setToken(token);
+  if (country) mod.setCountry(country);
+  return { ...mod, calls };
+}
+const httpErr = (status) => Object.assign(new Error(`HTTP ${status}`), { status });
+const V2_OK = {
+  data: [{ id: '9', type: 'lyrics' }],
+  included: [
+    {
+      id: '9',
+      type: 'lyrics',
+      attributes: {
+        text: 'Made up text',
+        lrcText: '[00:01.00]Made up text',
+        technicalStatus: 'OK',
+      },
+    },
+  ],
+};
+
+test('tidal lyrics request: v2 first, with the Bearer token and the player storefront', async () => {
+  const env = tidalFetchEnv(() => V2_OK, { country: 'GB' });
+  assert.deepEqual(await env.fetchTidalLyrics('123'), {
+    text: 'Made up text',
+    lrc: '[00:01.00]Made up text',
+  });
+  assert.equal(env.calls.length, 1);
+  const { url, init } = env.calls[0];
+  assert.match(
+    url,
+    /^https:\/\/openapi\.tidal\.com\/v2\/tracks\/123\/relationships\/lyrics\?include=lyrics&countryCode=GB$/,
+  );
+  assert.equal(init.headers.Authorization, 'Bearer TESTTOKEN123');
+  assert.equal(init.headers.Accept, 'application/vnd.api+json');
+});
+
+test('tidal lyrics request: country setting is used until the player storefront is seen', async () => {
+  const env = tidalFetchEnv(() => V2_OK);
+  await env.fetchTidalLyrics('1');
+  assert.match(env.calls[0].url, /countryCode=US/);
+});
+
+test('tidal lyrics request: empty list, non-OK status and 404 mean "no lyrics" with no v1 retry', async () => {
+  for (const body of [
+    { data: [] },
+    { data: [], included: [] },
+    {
+      included: [{ type: 'lyrics', attributes: { text: 'x', technicalStatus: 'PROCESSING' } }],
+    },
+  ]) {
+    const env = tidalFetchEnv(() => body);
+    assert.equal(await env.fetchTidalLyrics('1'), null);
+    assert.equal(env.calls.length, 1);
+  }
+  const env404 = tidalFetchEnv(() => {
+    throw httpErr(404);
+  });
+  assert.equal(await env404.fetchTidalLyrics('1'), null);
+  assert.equal(env404.calls.length, 1);
+});
+
+test('tidal lyrics request: v2 failure outright falls back to v1 (and v1 404 = none)', async () => {
+  for (const fail of [
+    httpErr(500),
+    Object.assign(new Error('timeout'), { status: 'timeout' }),
+    new SyntaxError('bad json'),
+  ]) {
+    const env = tidalFetchEnv((url) => {
+      if (url.includes('openapi.tidal.com')) throw fail;
+      return { lyrics: 'Made up v1', subtitles: '[00:02.00]Made up v1' };
+    });
+    assert.deepEqual(await env.fetchTidalLyrics('7'), {
+      text: 'Made up v1',
+      lrc: '[00:02.00]Made up v1',
+    });
+    const v1 = env.calls[1];
+    assert.match(
+      v1.url,
+      /^https:\/\/api\.tidal\.com\/v1\/tracks\/7\/lyrics\?countryCode=US&deviceType=BROWSER$/,
+    );
+    assert.equal(v1.init.headers.Authorization, 'Bearer TESTTOKEN123');
+  }
+  const env = tidalFetchEnv((url) => {
+    if (url.includes('openapi.tidal.com')) throw httpErr(502);
+    throw httpErr(404);
+  });
+  assert.equal(await env.fetchTidalLyrics('7'), null);
+});
+
+test('tidal lyrics request: 401 forgets the token, 403/429 are passed on, none of them retry on v1', async () => {
+  const e401 = tidalFetchEnv(() => {
+    throw httpErr(401);
+  });
+  await assert.rejects(() => e401.fetchTidalLyrics('1'), { status: 401 });
+  assert.equal(e401.getToken(), null, 'expired token must be forgotten');
+  assert.equal(e401.calls.length, 1);
+  for (const st of [403, 429]) {
+    const env = tidalFetchEnv(() => {
+      throw httpErr(st);
+    });
+    await assert.rejects(() => env.fetchTidalLyrics('1'), { status: st });
+    assert.equal(env.calls.length, 1);
+    assert.equal(env.getToken(), 'TESTTOKEN123');
+  }
+});
+
+test('tidal lyrics request: no captured token fails with status "login" before any request', async () => {
+  const env = tidalFetchEnv(() => V2_OK, { token: null });
+  await assert.rejects(() => env.fetchTidalLyrics('1'), { status: 'login' });
+  assert.equal(env.calls.length, 0);
+});
+
+test('tidal lyrics request: the token is only ever sent to the two lyrics hosts', async () => {
+  const env = tidalFetchEnv(() => V2_OK);
+  await env.fetchTidalLyrics('1');
+  await env.fetchTidalLyrics('../../evil'); // id is URL-encoded, cannot change the host
+  for (const c of env.calls) assert.ok(/^https:\/\/(openapi|api)\.tidal\.com\//.test(c.url), c.url);
+  const src = extract('lyricsGet', TIDAL_LINES);
+  assert.match(src, /allowedTidalUrl\(url, LYRICS_HOSTS\)/);
+});
+
+// --- session capture ---------------------------------------------------------
+
+const CAPTURE_NAMES = [
+  'TOKEN_HOSTS',
+  'capturedToken',
+  'capturedCountry',
+  'wrappedFns',
+  'xhrUrls',
+  'allowedTidalUrl',
+  'readHeader',
+  'noteAuthValue',
+  'noteCountry',
+  'captureFromFetchArgs',
+  'installTokenCapture',
+];
+function captureEnv() {
+  return tload(
+    CAPTURE_NAMES,
+    [
+      'installTokenCapture',
+      'captureFromFetchArgs',
+      'allowedTidalUrl',
+      'getToken: () => capturedToken',
+      'getCountry: () => capturedCountry',
+    ],
+    {
+      location: { href: 'https://listen.tidal.com/browse/album/1' },
+      URL,
+      Headers,
+      WeakSet,
+      WeakMap,
+    },
+  );
+}
+/** A fake page window whose fetch / XHR record how they were called. */
+function fakeWindow() {
+  const log = { fetch: [], open: [], set: [], send: [] };
+  const retPromise = Promise.resolve('page-response');
+  function XHR() {}
+  XHR.prototype.open = function () {
+    log.open.push({ self: this, args: [...arguments] });
+    return 'open-result';
+  };
+  XHR.prototype.setRequestHeader = function () {
+    log.set.push({ self: this, args: [...arguments] });
+    return 'set-result';
+  };
+  XHR.prototype.send = function (body) {
+    log.send.push(body);
+  };
+  const w = {
+    fetch: function () {
+      log.fetch.push({ self: this, args: [...arguments] });
+      return retPromise;
+    },
+    XMLHttpRequest: XHR,
+  };
+  return { w, log, retPromise, XHR };
+}
+
+test('token capture: reads Bearer + countryCode only from the explicit Tidal host list', () => {
+  const cap = captureEnv();
+  const { w } = fakeWindow();
+  cap.installTokenCapture(w);
+  const bad = [
+    'https://evil.example/v1/x?countryCode=FR',
+    'https://tidal.com.evil.example/v1/x?countryCode=FR',
+    'https://eviltidal.com/v1/x?countryCode=FR',
+    'https://tidal.com@evil.example/v1/x?countryCode=FR', // userinfo trick: host is evil.example
+    'http://api.tidal.com/v1/x?countryCode=FR', // not https
+    'https://login.tidal.com/v1/x?countryCode=FR', // not on the list
+    'https://api.spotify.com/v1/x?countryCode=FR',
+  ];
+  for (const url of bad) {
+    w.fetch(url, { headers: { Authorization: 'Bearer OTHERSITE-TOKEN-1' } });
+    assert.equal(cap.getToken(), null, `captured from ${url}`);
+    assert.equal(cap.getCountry(), null, `country from ${url}`);
+  }
+  w.fetch('https://api.tidal.com/v1/tracks/1?countryCode=gb', {
+    headers: { authorization: 'Bearer REALTOKEN-0001' },
+  });
+  assert.equal(cap.getToken(), 'REALTOKEN-0001');
+  assert.equal(cap.getCountry(), 'GB');
+  for (const h of ['api.tidal.com', 'openapi.tidal.com', 'listen.tidal.com', 'tidal.com'])
+    assert.ok(cap.allowedTidalUrl(`https://${h}/x`), h);
+});
+
+test('token capture: handles Headers objects, pair arrays, Request inputs and ignores non-Bearer', () => {
+  const cap = captureEnv();
+  const { w } = fakeWindow();
+  cap.installTokenCapture(w);
+  w.fetch('https://api.tidal.com/a', {
+    headers: new Headers({ Authorization: 'Bearer HEADERS-OBJ-1' }),
+  });
+  assert.equal(cap.getToken(), 'HEADERS-OBJ-1');
+  w.fetch('https://api.tidal.com/a', { headers: [['AUTHORIZATION', 'Bearer PAIR-ARRAY-001']] });
+  assert.equal(cap.getToken(), 'PAIR-ARRAY-001');
+  w.fetch(
+    new Request('https://openapi.tidal.com/v2/x?countryCode=DE', {
+      headers: { Authorization: 'Bearer REQUEST-OBJ-01' },
+    }),
+  );
+  assert.equal(cap.getToken(), 'REQUEST-OBJ-01');
+  assert.equal(cap.getCountry(), 'DE');
+  w.fetch('https://api.tidal.com/a', { headers: { Authorization: 'Basic dXNlcjpwYXNz' } });
+  assert.equal(cap.getToken(), 'REQUEST-OBJ-01', 'non-Bearer must not replace the token');
+  w.fetch('https://api.tidal.com/a?countryCode=ZZZ');
+  assert.equal(cap.getCountry(), 'DE', 'a malformed countryCode is ignored');
+});
+
+test('token capture: fetch wrapper behaves exactly like the original', async () => {
+  const cap = captureEnv();
+  const { w, log, retPromise } = fakeWindow();
+  const original = w.fetch;
+  cap.installTokenCapture(w);
+  assert.notEqual(w.fetch, original);
+  const self = { marker: 1 };
+  const init = { headers: { Authorization: 'Bearer PASSTHRU-0001' }, method: 'POST', body: 'x' };
+  const r = w.fetch.call(self, 'https://api.tidal.com/p', init, 'extra');
+  assert.equal(r, retPromise, 'must return the very same promise');
+  assert.equal(log.fetch.length, 1);
+  assert.equal(log.fetch[0].self, self, 'this is passed through');
+  assert.equal(log.fetch[0].args.length, 3, 'all arguments are passed through');
+  assert.equal(log.fetch[0].args[1], init, 'init object is passed unchanged');
+  assert.equal(init.body, 'x');
+  // A failure inside the capture code must not become a failure of the call.
+  const weird = {
+    get url() {
+      throw new Error('boom');
+    },
+  };
+  assert.equal(w.fetch(weird), retPromise);
+  // A throwing original still throws the same error (no added failure modes, none hidden).
+  const w2 = fakeWindow().w;
+  const boom = new Error('original failure');
+  w2.fetch = () => {
+    throw boom;
+  };
+  cap.installTokenCapture(w2);
+  assert.throws(
+    () => w2.fetch('https://api.tidal.com/x'),
+    (e) => e === boom,
+  );
+});
+
+test('token capture: installing twice does not wrap the wrapper again', () => {
+  const cap = captureEnv();
+  const { w, log } = fakeWindow();
+  cap.installTokenCapture(w);
+  const first = w.fetch;
+  const firstOpen = w.XMLHttpRequest.prototype.open;
+  cap.installTokenCapture(w);
+  assert.equal(w.fetch, first);
+  assert.equal(w.XMLHttpRequest.prototype.open, firstOpen);
+  w.fetch('https://api.tidal.com/x');
+  assert.equal(log.fetch.length, 1);
+});
+
+test('token capture: XHR open/setRequestHeader are read-only pass-throughs; send is not wrapped', () => {
+  const cap = captureEnv();
+  const { w, log, XHR } = fakeWindow();
+  const origSend = XHR.prototype.send;
+  cap.installTokenCapture(w);
+  assert.equal(XHR.prototype.send, origSend, 'send (where bodies live) must stay untouched');
+  const ok = new XHR();
+  assert.equal(ok.open('GET', 'https://api.tidal.com/v1/x?countryCode=NL', true), 'open-result');
+  assert.deepEqual(log.open[0].args, ['GET', 'https://api.tidal.com/v1/x?countryCode=NL', true]);
+  assert.equal(log.open[0].self, ok);
+  assert.equal(ok.setRequestHeader('Authorization', 'Bearer XHR-TOKEN-0001'), 'set-result');
+  assert.deepEqual(log.set[0].args, ['Authorization', 'Bearer XHR-TOKEN-0001']);
+  assert.equal(cap.getToken(), 'XHR-TOKEN-0001');
+  assert.equal(cap.getCountry(), 'NL');
+  // An XHR opened to another host is never read, even for the same header.
+  const other = new XHR();
+  other.open('GET', 'https://evil.example/x');
+  other.setRequestHeader('Authorization', 'Bearer STOLEN-TOKEN-001');
+  assert.equal(cap.getToken(), 'XHR-TOKEN-0001');
+  // setRequestHeader on an XHR that was never opened to Tidal is also ignored.
+  const never = new XHR();
+  never.setRequestHeader('Authorization', 'Bearer STOLEN-TOKEN-002');
+  assert.equal(cap.getToken(), 'XHR-TOKEN-0001');
+});
+
+test('token capture: hooking failures degrade silently', () => {
+  const cap = captureEnv();
+  assert.doesNotThrow(() => cap.installTokenCapture({}));
+  assert.doesNotThrow(() => cap.installTokenCapture({ fetch: 5, XMLHttpRequest: null }));
+  const locked = {};
+  Object.defineProperty(locked, 'fetch', {
+    get: () => () => 1,
+    set() {
+      throw new Error('locked');
+    },
+  });
+  assert.doesNotThrow(() => cap.installTokenCapture(locked));
+});
+
+test('token capture: the hook never reads a request body (only url and headers)', () => {
+  const cap = captureEnv();
+  const touched = new Set();
+  const spy = (target) =>
+    new Proxy(target, {
+      get(t, prop) {
+        touched.add(String(prop));
+        return Reflect.get(t, prop);
+      },
+      has(t, prop) {
+        touched.add(String(prop));
+        return Reflect.has(t, prop);
+      },
+    });
+  const input = spy({
+    url: 'https://api.tidal.com/v1/x',
+    headers: { Authorization: 'Bearer SPY-TOKEN-00001' },
+    body: 'secret',
+    json() {},
+    text() {},
+    blob() {},
+    arrayBuffer() {},
+    formData() {},
+    clone() {},
+  });
+  const init = spy({ headers: undefined, method: 'POST', body: 'secret', signal: null });
+  cap.captureFromFetchArgs(input, init);
+  const allowed = new Set(['url', 'headers']);
+  for (const p of touched) assert.ok(allowed.has(p), `hook touched property "${p}"`);
+  assert.equal(cap.getToken(), 'SPY-TOKEN-00001');
+  // A real Request with a body is left unconsumed.
+  const req = new Request('https://api.tidal.com/v1/x', {
+    method: 'POST',
+    body: 'payload',
+    headers: { Authorization: 'Bearer REQ-BODY-TOKEN-1' },
+  });
+  cap.captureFromFetchArgs(req, undefined);
+  assert.equal(req.bodyUsed, false);
+});
+
+test('token capture: source never reads bodies or responses and never stores/logs/exports the token', () => {
+  const capture =
+    extract('captureFromFetchArgs', TIDAL_LINES) + extract('installTokenCapture', TIDAL_LINES);
+  assert.ok(
+    !/\.body\b|\.json\(|\.text\(|\.blob\(|\.arrayBuffer\(|\.formData\(|\.clone\(|\.send\b|responseText|\.then\(/.test(
+      capture,
+    ),
+    'capture code touches a body or a response',
+  );
+  assert.match(capture, /origFetch\.apply\(this, arguments\)/);
+  assert.match(capture, /origOpen\.apply\(this, arguments\)/);
+  assert.match(capture, /origSet\.apply\(this, arguments\)/);
+  const code = TIDAL_LINES.filter((l) => !/^\s*(\/\/|\*|\/\*)/.test(l)).join('\n');
+  // Logs: any console call (joined to its closing line) must not mention the token or lyric text.
+  const logText = TIDAL_LINES.map((l, i) => {
+    if (!/console\.(log|warn|error)/.test(l)) return '';
+    let j = i;
+    while (j < TIDAL_LINES.length && !/\);\s*$/.test(TIDAL_LINES[j])) j++;
+    return TIDAL_LINES.slice(i, j + 1).join(' ');
+  }).join('\n');
+  assert.ok(/console\./.test(logText));
+  assert.ok(
+    !/capturedToken|Bearer|\btoken\b|\blyr\b|\.text\b|\.lrc\b|\braw\b/i.test(logText),
+    'a log line mentions the token or lyric text',
+  );
+  // Never saved, never exported, never in an error message or toast.
+  assert.ok(!/GM_setValue\([^)]*(capturedToken|token)/i.test(code));
+  assert.ok(!/GM_setClipboard\([^)]*capturedToken/.test(code));
+  assert.ok(!/JSON\.stringify\([^)]*capturedToken/.test(code));
+  assert.ok(!/(?:toast|new Error)\([^)]*capturedToken/.test(code));
+  // It is used in exactly one outgoing place: the Authorization header of lyricsGet.
+  const uses = code.match(/\$\{capturedToken\}/g) || [];
+  assert.equal(uses.length, 1);
+  assert.match(extract('lyricsGet', TIDAL_LINES), /Bearer \$\{capturedToken\}/);
+});
+
+test('tidal: start-up flags, defaults and network guards', () => {
+  assert.match(TIDAL_SRC, /^\/\/ @run-at\s+document-start$/m);
+  assert.match(TIDAL_SRC, /^\/\/ @grant\s+unsafeWindow$/m);
+  assert.match(extract('DEFAULTS', TIDAL_LINES), /downloadLyrics: false/);
+  const code = TIDAL_LINES.filter((l) => !/^\s*(\/\/|\*|\/\*)/.test(l)).join('\n');
+  // Plain fetch( appears only in fetchJson, the cover-art download and the catalog apiGet.
+  const plainFetch = code.match(/\bawait fetch\(|\(await fetch\(|[^.\w]fetch\(/g) || [];
+  assert.ok(plainFetch.length <= 3, `unexpected plain fetch( calls: ${plainFetch.length}`);
+  assert.equal((code.match(/GM_xmlhttpRequest\(/g) || []).length, 1);
+  const gm = extract('gmRequest', TIDAL_LINES);
+  for (const re of [/timeout: ms/, /ontimeout/, /onabort/, /onerror/]) assert.match(gm, re);
+  assert.match(extract('fetchJson', TIDAL_LINES), /AbortController/);
 });
 
 // ---------------------------------------------------------------------------
