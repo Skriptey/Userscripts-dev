@@ -1,7 +1,7 @@
 // ==UserScript==
 // @name          Deezer Enhancer
 // @namespace     https://github.com/Skriptey/Userscripts
-// @version       1.0.2
+// @version       1.1.0
 // @description   Deezer Enhancer — on deezer.com album & track pages, surfaces the barcode (UPC) and per-track ISRCs with one-click copy and a MagicISRC link, plus label/release info, contributors, a Harmony cross-service lookup, high-resolution cover-art download and (opt-in) lyrics download. Optional internal-data layer adds lossless badges and full credits. A Deezer-flavoured sibling of ITAM Enhancer.
 // @author        Skriptey
 // @license       GPL-3.0-or-later
@@ -28,9 +28,11 @@
 //
 // ATTRIBUTION / PRIOR ART
 // -----------------------
-// Original implementation, no code copied. The Deezer sibling of this repo's ITAM
-// Enhancer (Apple Music); reuses the same body-mounted panel, the MagicISRC-via-
-// MusicBrainz-barcode flow, and the Harmony handoff.
+// Original implementation, except that the file/ZIP/LRC writers and the lyrics
+// download dropdown (Section 2b and the dropdown helpers) are copied from this
+// repo's own ITAM Enhancer (Apple Music), same licence. The Deezer sibling of ITAM
+// Enhancer; reuses the same body-mounted panel, the MagicISRC-via-MusicBrainz-
+// barcode flow, and the Harmony handoff.
 //
 // ===========================================================================
 //  Deezer Enhancer — how it works (verified live against api.deezer.com 2026-06-17)
