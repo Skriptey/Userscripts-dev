@@ -908,12 +908,14 @@ const CAPTURE_NAMES = [
   'noteCountry',
   'captureFromFetchArgs',
   'installTokenCapture',
+  'maybeInstallTokenCapture',
 ];
-function captureEnv() {
+function captureEnv(extra = {}) {
   return tload(
     CAPTURE_NAMES,
     [
       'installTokenCapture',
+      'maybeInstallTokenCapture',
       'captureFromFetchArgs',
       'allowedTidalUrl',
       'getToken: () => capturedToken',
@@ -925,6 +927,8 @@ function captureEnv() {
       Headers,
       WeakSet,
       WeakMap,
+      GM_getValue: () => true,
+      ...extra,
     },
   );
 }
@@ -979,6 +983,33 @@ test('token capture: reads Bearer + countryCode only from the explicit Tidal hos
   assert.equal(cap.getCountry(), 'GB');
   for (const h of ['api.tidal.com', 'openapi.tidal.com', 'listen.tidal.com', 'tidal.com'])
     assert.ok(cap.allowedTidalUrl(`https://${h}/x`), h);
+});
+
+test('token capture: skipped unless Download Lyrics is on at document-start', () => {
+  for (const off of [false, undefined, 'yes', 1]) {
+    const cap = captureEnv({ GM_getValue: () => off });
+    const { w } = fakeWindow();
+    const origFetch = w.fetch;
+    const origOpen = w.XMLHttpRequest.prototype.open;
+    assert.equal(cap.maybeInstallTokenCapture(w), false);
+    assert.equal(w.fetch, origFetch, 'fetch must stay untouched when off');
+    assert.equal(w.XMLHttpRequest.prototype.open, origOpen);
+  }
+  const throwing = captureEnv({
+    GM_getValue: () => {
+      throw new Error('no storage');
+    },
+  });
+  const t = fakeWindow().w;
+  assert.equal(throwing.maybeInstallTokenCapture(t), false);
+  const cap = captureEnv({ GM_getValue: (k, d) => (k === 'downloadLyrics' ? true : d) });
+  const { w } = fakeWindow();
+  assert.equal(cap.maybeInstallTokenCapture(w), true);
+  w.fetch('https://api.tidal.com/x', { headers: { Authorization: 'Bearer ON-TOKEN-00001' } });
+  assert.equal(cap.getToken(), 'ON-TOKEN-00001');
+  // The start-up line goes through the gate, never straight to installTokenCapture.
+  assert.match(TIDAL_SRC, /^ {2}maybeInstallTokenCapture\(/m);
+  assert.ok(!/^ {2}installTokenCapture\(/m.test(TIDAL_SRC));
 });
 
 test('token capture: handles Headers objects, pair arrays, Request inputs and ignores non-Bearer', () => {

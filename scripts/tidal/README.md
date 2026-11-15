@@ -114,8 +114,8 @@ token logging/storage), using made-up lyrics.
   barcode, no tokens). The Tidal API, the lyrics endpoints + cover art are read with a
   plain CORS `fetch()`. Lyric text goes only into downloaded files — never into the
   page or the console.
-- **`@run-at document-start`:** needed so the capture is in place before the player's
-  first request (Spotify and Qobuz Enhancer do the same). Everything else starts at
+- **`@run-at document-start`:** needed so the capture (installed only when Download
+  Lyrics is on) is in place before the player's first request (Spotify and Qobuz Enhancer do the same). Everything else starts at
   page-ready.
 - **Session capture is read-only and narrow:** the wrappers look only at the URL and
   headers of requests to an explicit list of Tidal hosts (`api.tidal.com`,
@@ -131,10 +131,10 @@ token logging/storage), using made-up lyrics.
 
 ## Troubleshooting
 
-- **Download Lyrics says "Log in to Tidal. If you are logged in, play or open anything
-  once, then try again."** — no session has been captured yet. The player calls its
-  API all the time; play or open any track and click again. If you only just switched
-  the script on, reload the Tidal page once so it can start at document-start.
+- **Download Lyrics says "No Tidal session seen yet. Log in, then reload the page and
+  play or open anything once."** — no session has been captured yet. The capture is only
+  installed when **Download Lyrics button** was already on as the page loaded, so after
+  switching it on, reload the Tidal page, then play or open any track and click again.
 - **"Tidal session refreshed. Try again in a moment."** — your token had expired and
   was dropped; the player's next request supplies a fresh one.
 - **"Tidal didn't allow lyrics for this account (a paid subscription is needed)."** —

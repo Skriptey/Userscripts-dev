@@ -75,8 +75,10 @@
 //  Lyrics need the user's own Bearer token, and Tidal keeps its login details
 //  encrypted in localStorage, so the script instead notes the `Authorization: Bearer`
 //  header (and the `countryCode` query value = the user's real storefront) from the
-//  player's OWN requests to Tidal. To see the first request it wraps the page's
-//  fetch and XMLHttpRequest.open/setRequestHeader before the player runs, which needs
+//  player's OWN requests to Tidal. Only when "Download Lyrics button" is already on
+//  (read at document-start; switching it on needs a page reload), the script wraps the
+//  page's fetch and XMLHttpRequest.open/setRequestHeader before the player runs (so
+//  it sees the first request), which needs
 //  `@run-at document-start` and `@grant unsafeWindow` (Spotify/Qobuz Enhancer do the
 //  same); everything else starts at page-ready. The wrappers are read-only
 //  pass-throughs: they only look at the URL and headers of requests to an explicit
@@ -149,6 +151,9 @@
   //    3. MEMORY ONLY. The token lives in `capturedToken` below. It is never saved
   //       (no GM_setValue), never logged, never shown, never put in "Copy as JSON" or
   //       an error message, and is only ever sent back to LYRICS_HOSTS (Tidal itself).
+  //    0. ONLY WHEN WANTED. Nothing is wrapped unless "Download Lyrics button" was
+  //       already on when the page loaded (maybeInstallTokenCapture); enabling it from
+  //       the menu takes effect after a page reload.
   //    4. QUIET FAILURE. If hooking fails (a locked-down browser, an unexpected
   //       sandbox), nothing breaks; lyrics then just report "no session captured".
   //    5. NO DOUBLE WRAPPING. Each wrapper is registered in a WeakSet, so a second
@@ -295,8 +300,29 @@
     }
   }
 
-  // Install immediately: at document-start this runs before the player's own code.
-  installTokenCapture(typeof unsafeWindow !== 'undefined' ? unsafeWindow : window);
+  /**
+   * Install the capture ONLY when the user has switched on "Download Lyrics button".
+   * The setting is read straight from GM storage (the `settings` object is built
+   * later, in Section 1); GM_getValue works synchronously at document-start. With the
+   * feature off (the default) the page's fetch/XHR are never touched at all. Turning
+   * the feature on later therefore needs a page reload before a session can be seen.
+   * @param {Window} w - the page window (unsafeWindow).
+   * @returns {boolean} true when the capture was installed.
+   */
+  function maybeInstallTokenCapture(w) {
+    let wanted = false;
+    try {
+      wanted = GM_getValue('downloadLyrics', false) === true;
+    } catch {
+      /* GM storage unavailable: treat as off */
+    }
+    if (!wanted) return false;
+    installTokenCapture(w);
+    return true;
+  }
+
+  // Run immediately: at document-start this is before the player's own code.
+  maybeInstallTokenCapture(typeof unsafeWindow !== 'undefined' ? unsafeWindow : window);
 
   // -------------------------------------------------------------------------
   //  Section 1 — constants & settings
@@ -1156,7 +1182,8 @@
       if (!tracks.length) return toast('No tracks to fetch lyrics for');
       if (!capturedToken)
         return toast(
-          'Log in to Tidal. If you are logged in, play or open anything once, then try again.',
+          'No Tidal session seen yet. Log in, then reload the page and play or open anything once. ' +
+            '(If you only just switched lyrics on, a reload is needed.)',
         );
       toast(`Fetching ${tierLabel} lyrics…`);
 
@@ -1632,8 +1659,10 @@
       addCmd('harmonyLookup', `Integrate Harmony lookup: ${on(settings.harmonyLookup)}`, () =>
         toggle('harmonyLookup', 'Harmony lookup'),
       ),
-      addCmd('downloadLyrics', `Download Lyrics button: ${on(settings.downloadLyrics)}`, () =>
-        toggle('downloadLyrics', 'Download Lyrics button'),
+      addCmd(
+        'downloadLyrics',
+        `Download Lyrics button (reload to apply): ${on(settings.downloadLyrics)}`,
+        () => toggle('downloadLyrics', 'Download Lyrics button'),
       ),
       addCmd('country', `Country code: ${settings.country}`, () => {
         const v = window.prompt('Tidal country code (e.g. US, GB, DE):', settings.country);
