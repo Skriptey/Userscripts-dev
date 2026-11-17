@@ -1,226 +1,180 @@
 # Handoff — Skriptey/Userscripts-dev
 
 **Living operational document.** Update it at the end of every unit of work so any session
-(or any person) can resume instantly. Newest state at the top of each section; do not turn
-it into a narrative history — it records _where we are_, not _how we got here_.
+(or any person) can resume instantly. It records _where we are_, not _how we got here_.
 
 Companion documents: [`CLAUDE.md`](CLAUDE.md) (binding house rules) and
 [`memory/MEMORY.md`](memory/MEMORY.md) (durable technical facts).
+
+**Last updated: 2026-11-17.** `main` was at `ddd68cb` (PR #119 merged) when this was written.
 
 ---
 
 ## 0. Starting a fresh session? Read this first
 
-1. Read, in order: this file → [`CLAUDE.md`](CLAUDE.md) (house rules — the "Working
-   method" section at the end was added 2026-09-23) → [`memory/MEMORY.md`](memory/MEMORY.md).
-   Codex/other AI tools: start at [`../.OpenAI/AGENTS.md`](../.OpenAI/AGENTS.md).
-2. `git fetch origin --prune && git checkout main && git pull` (the old working branch is gone;
-   start new work on a fresh branch cut from `main`)
-3. `npm install && npm run check` — should pass clean.
-4. Pick up the **Queue** in §1, top first. Answer nothing on the owner's behalf — the
-   open questions in §5 wait for them.
+1. Read, in order: this file → [`CLAUDE.md`](CLAUDE.md) (house rules) →
+   [`memory/MEMORY.md`](memory/MEMORY.md). Codex/other AI tools: start at
+   [`../.OpenAI/AGENTS.md`](../.OpenAI/AGENTS.md).
+2. `git fetch origin --prune && git checkout main && git pull`. Start new work on a fresh branch cut
+   from `main`. (Cloud sessions may be told to use one named branch — use that.)
+3. `npm install && npm run check` — lint, formatting, metadata check and the 26 offline tests should
+   all pass. One old lint warning (unused `clientToken`, `spotify-enhancer.user.js:90`) is expected.
+4. Pick up the **Queue** in §1, top first. Do not answer the owner's open questions (§5) for them.
 
 Suggested opening prompt for the new session:
-_"Read `.claude/HANDOFF.md`, `.claude/CLAUDE.md` and `.claude/memory/MEMORY.md`, then
-carry on with the queue in HANDOFF §1."_
+_"Read `.claude/HANDOFF.md`, `.claude/CLAUDE.md` and `.claude/memory/MEMORY.md`, then carry on with
+the queue in HANDOFF §1."_
+
+**Plain-English rule:** the owner wants everyday English in chat replies, issues and PRs — no jargon.
 
 ---
 
 ## 1. Right now
 
-|                    |                                                                                                     |
-| ------------------ | --------------------------------------------------------------------------------------------------- |
-| **Last updated**   | 2026-11-15                                                                                          |
-| **Working branch** | None open. New work: cut a fresh branch from `main`.                                                |
-| **Main**           | Contains everything below, merged by PR #113 (merge `2c698fe`). All checks passed after the merge.  |
-| **Scheduled next** | Nothing scheduled. The Codex review is **still owed** (see the queue) — it could not run from here. |
+|                 |                                                                                                                                                                                                    |
+| --------------- | -------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| **`main`**      | Everything below is merged and live on the public site.                                                                                                                                            |
+| **Open PRs**    | None (check; the docs PR carrying this handoff may be open — see §2).                                                                                                                              |
+| **Branches**    | `main`, `alpha`, `beta`, `release-candidate` (all level with `main`), `script/tidal/lyrics` (parked, unmerged), and a stray `docs/post-merge-branch-cleanup` (safe to delete).                     |
+| **Model rules** | Analysis/planning on **Opus** (one agent after another); building on **Sonnet** or **Haiku**; Opus for building only when genuinely complex. **Never use Fable unless the owner explicitly asks.** |
 
-**Done (all merged to `main` in PR #113)**
+**Done and merged**
 
-- [x] The three loose branches were merged or confirmed already covered (checked by comparing files,
-      not commit titles), then deleted. PRs #93, #110 and #112 were closed as superseded.
-- [x] Closed a hole that could have published a non-`main` branch to the public repo (#103)
-- [x] Barcode (GTIN) clean-up across all six scripts that link to Harmony/MusicBrainz (#101)
-- [x] Removed broken links to a deleted example script (#104)
-- [x] Actionlint CI added (#94); working-method rules, `.OpenAI/` folder and docs pass added (#102)
-- [x] Security: the 3 open Dependabot alerts (brace-expansion) and a minimatch warning are fixed;
-      `npm audit` reports 0 problems. New `dependency-audit.yml` re-checks on manifest changes and
-      every Monday. CodeQL (runs on the public copy) and Dependabot (weekly) were already set up.
-- [x] `alpha` and `beta` were brought level with `main`, and a new `release-candidate` branch was
-      created from it (all three at `2c698fe` right after the merge).
+- [x] PR #113 (merge `2c698fe`): branch consolidation, the 3 Dependabot alerts (brace-expansion) plus a
+      minimatch warning fixed (`npm audit` 0), new `dependency-audit.yml` (manifest changes + Mondays),
+      GTIN clean-up across six scripts (#101), publish guard (#103), actionlint CI (#94), docs (#104).
+      CodeQL (runs on the public copy) and Dependabot (weekly) were already configured.
+- [x] PR #115: handoff/branch-topology docs. PRs #93, #110, #112 closed as superseded. The old branches
+      are deleted. `alpha`, `beta`, new `release-candidate` are plain copies of `main`.
+- [x] PR #119 (merge `ddd68cb`): **Deezer 1.1.0** — lyrics download (word-by-word / line / static; **off
+      by default**), logged-out lyrics as its own **off-by-default** toggle with a visible "unofficial"
+      warning, opt-in "gw-light" layer (quality badges, fuller credits; off by default), the real
+      MusicBrainz timeout. 26 offline tests in `tools/test-lyrics.mjs`, now also run in CI
+      (`validate.yml`).
+- [x] Issues closed: #94, #101, #102, #103, #104; #51 (Pandora) closed as not planned.
 
-**In progress: Deezer 1.1.0 (issues #116, #118) — PR #119 to `main`; Tidal parked (#117)**
+**Parked: Tidal 1.1.0 (#117)** — finished, reviewed, **not merged**, by the owner's choice. It lives on
+`script/tidal/lyrics` (11 commits on top of the Deezer work; line-synced lyrics; token capture from the
+player's own requests at `@run-at document-start` with `unsafeWindow`, installed only when Download
+Lyrics is on; an Opus security review whose fixes are included; 52 tests). To ship it: test in a
+browser first, merge `main` into that branch (it is behind by the later docs/CI commits and its test
+file and docs overlap with Deezer's), then PR to `main`.
 
-- Deezer: lyrics download (word-by-word, line, static; off by default; logged-out lyrics is a separate
-  off-by-default toggle with a warning), opt-in "gw-light" layer (quality badges, full credits), the
-  MusicBrainz timeout fix. Checked offline only (`npm run check`, 26 tests). **Nothing has run against
-  live Deezer — the owner must try it in a browser** (checklist in the PR).
-- **Tidal 1.1.0 (#117) is finished but NOT merged**, by the owner's choice: it is on the branch
-  `script/tidal/lyrics` (11 commits: line-synced lyrics, document-start token capture, an Opus
-  security review whose fixes are included, 52 tests in total). It needs the owner's browser testing
-  first (Chrome and Firefox; token capture is the risky part). Ship it with a later PR from that branch;
-  it will need `main` merged in and the shared test file/docs reconciled.
-- Inline Deezer title badges (plan Q7) were not built.
-
-**Queue (in order)**
-
-1. [ ] **Codex review** of the merged work, the Deezer PR (#119) and the parked Tidal branch; fix what it finds; repeat until
-       clean. Codex and the `dev-team` plugin aren't reachable from a cloud session, so it has to
-       run from the owner's machine. Record the result in `.OpenAI/MEMORY.md` and here.
-2. [ ] **#114 — MWBM intAppsAPI update checker.** Blocked on the owner: how to handle a public API
-       key in public scripts, and registering the apps on the API server. See the issue.
-3. [ ] The ranked work in §7 (top items: timeouts that never fire, BunkrDL menu toggles, a check
-       that the six copies of the barcode helper stay identical).
-4. [ ] #44 (multi-service epic): lyrics for Tidal and Deezer, Deezer's second data layer, and the
-       decision on Amazon/Pandora/YouTube Music (#49, #51, #53). Big pieces of work, not quick wins.
-
-**GitHub state:** open issues #44, #49, #51, #53 (ports "for consideration") and #114. #94, #101,
-#102, #103, #104 are closed. No open PRs.
-
-## 2. Branch topology
-
-Verified 2026-11-15 after PR #113 merged.
-
-| Branch              | Meaning                                                                           |
-| ------------------- | --------------------------------------------------------------------------------- |
-| `main`              | Default branch. Publishes the public copy on every push.                          |
-| `alpha`             | Level with `main` (it was 94 behind, 0 ahead, so it was simply moved forward).    |
-| `beta`              | Same as `alpha`.                                                                  |
-| `release-candidate` | New. A copy of `main` taken after PR #113, as the staging point before a release. |
-
-Nothing builds from `alpha`, `beta` or `release-candidate` (`pages.yml` and `publish.yml` only run
-for pushes to `main`), so they are labels, not live channels. When `main` moves on, move them
-forward by hand (a plain fast-forward — no force needed while they have nothing of their own).
+**Not built:** inline Deezer title badges (plan Q7).
 
 ---
 
-## 3. PR #93 — why CI was red (resolved 2026-11-15)
+## 1b. Queue (in order)
 
-**Resolved:** PR #93 was closed as superseded; its content shipped in PR #113. Kept below as a record of
-the cause, because the same trap can catch any PR based on an out-of-date branch.
+1. [ ] **Owner: browser-test Deezer 1.1.0** (checklist is in PR #119's description: lyrics ZIP with
+       word stamps, no 403/429 on a 30+ track album, logged-out toggle and warning, gw-light on/off
+       and no leaks to other hosts). Then close #116 and #118. Fix anything found.
+2. [ ] **Codex review is owed** for: the merged #113 work, Deezer (#119) and the parked Tidal branch.
+       It cannot run from a cloud session (no Codex, no `dev-team` plugin there) — run it from the
+       owner's machine; fix, re-run until clean; record the result in `.OpenAI/MEMORY.md` and here.
+3. [ ] **Owner: browser-test Tidal** (Chrome and Firefox, Tampermonkey and Violentmonkey; token capture
+       is the risky part; details and the review findings in `.claude/memory/deezer-tidal-lyrics.md`). Then land `script/tidal/lyrics` (#117) as above.
+4. [ ] **#114 — MWBM intAppsAPI update checker.** Owner decided: a **keyless public update endpoint**
+       (needs a change in `MWBMPartners/MWBM-intAppsAPI`) and **one shared "Userscripts" app** with a
+       channel per script. Open decision: how `alpha`/`beta`/`release-candidate`/`main` map to channels.
+       Next step: an issue (or PR) in the API repo for the endpoint — ask the owner first. Scripts then
+       add an update check with its own menu toggle and a 24h throttle. Update-check only, no analytics.
+5. [ ] **#44 epic, remaining:** the same lyrics approach for other services only if wanted; decide on
+       #49 Amazon Music and #53 YouTube Music (kept open as "for consideration"; Pandora is closed).
+6. [ ] **Ranked cleanup work (§7)** — top items: the same dead-timeout bug in the Qobuz, Spotify,
+       Discogs and ITAM scripts, BunkrDL menu toggles, a CI check that the six `normaliseGtin` copies stay identical.
+7. [ ] Bring `alpha`/`beta`/`release-candidate` forward to `main` after every merge
+       (`git push origin origin/main:refs/heads/alpha origin/main:refs/heads/beta origin/main:refs/heads/release-candidate`
+       — a plain fast-forward; nothing builds from them).
 
-PR #93 (`ci: lint workflow files with actionlint`, author Salem874, closes #94) targets **`alpha`**,
-not `main`.
+**GitHub state:** open issues #44, #49, #53 (for consideration), #114, #116, #117, #118.
 
-- `actionlint` — **passes** (twice: push + pull_request events).
-- `gitleaks (CLI)` — **fails**, `leaks found: 1`.
-
-**Root cause: the stale base branch, not the change itself.** The gitleaks job checks out
-`refs/pull/93/merge`, which is `5f156fb` merged into `alpha`'s tip `4025e579`. That tree predates
-`.gitleaks.toml`, which was added to `main` later in `9637d52` to allowlist Tidal's **public**
-`X-Tidal-Token` client identifier (`CzET4vdadNUFQ5JU`, used in `scripts/tidal/`). Retarget the PR
-onto an up-to-date base and the finding disappears.
-
-The same job also logs `Resource not accessible by integration` on the SARIF upload — that is the
-known GitHub Advanced Security limitation on private Free-plan repos, and it is **not** the cause of
-the red check (the step is guarded by `if: always() && github.event.repository.private == false`).
+**Not possible from a cloud session (do by hand):** deleting remote branches (blocked by the sandbox — use
+the GitHub branches page), pushing to the GitHub **wiki** repo, and creating **milestones / Projects**
+(no tool). See §3.
 
 ---
 
-## 4. The Harmony GTIN bug
+## 2. This session's last step
 
-**Symptom.** Discogs Enhancer's _Harmony ↗_ button lands on Harmony showing:
-`GTIN '4 943674 060023' contains invalid non-numeric characters`.
+The docs/handoff/memory refresh of 2026-11-17 goes in via a small docs PR from the working branch. If it
+is still open, merge it (docs only; only the secret scan needs to pass) so `main` carries this file.
 
-**Root cause.** Discogs stores barcodes in human-formatted form. `discogs-enhancer.user.js` reads
-`identifiers[].value` where `type === 'Barcode'` straight from the Discogs public API and passes it
-through unchanged. All six Harmony-linking scripts share a byte-identical
-`buildHarmonyUrl(url, gtin)` that does `p.set('gtin', gtin || '')` with **no normalisation**.
+---
 
-**Second consumer of the same value.** Every one of the six also feeds the raw barcode into a
-MusicBrainz Lucene query for the MagicISRC flow —
-`` `${MUSICBRAINZ_BASE}/release?query=barcode:${encodeURIComponent(upc)}&fmt=json` `` — which a spaced
-barcode also breaks. Fixing only the Harmony path would leave that half broken.
+## 3. Wiki, milestones and project board
 
-**Affected scripts.** `discogs-enhancer`, `deezer`, `qobuz`, `spotify-enhancer`, `tidal`, `ITAMenhancer`.
+- **Wiki.** `docs/wiki/` is the source of truth and is updated in the repo (Deezer page, FAQ, Home done in
+  PR #119; Tidal page describes 1.0.2 until `script/tidal/lyrics` ships). Publishing to the real GitHub
+  wiki is a manual maintainer step (separate `…wiki.git` repo; commands in `docs/README.md`).
+- **Milestones / Projects.** None exist or could be created from the cloud session. Suggested setup, if the
+  owner wants it: milestone **"Lyrics & ports"** (#44, #116, #117, #118, #49, #53), milestone **"Update
+  checker"** (#114), and a Project board with columns Browser-testing / Codex-review / Blocked on owner / Ideas.
+- Issues carry the state: #116/#118 "built, merged, awaiting browser test"; #117 "built, parked"; #114
+  "decisions recorded, needs API change".
+
+---
+
+## 4. Branch topology
+
+| Branch                               | Meaning                                                                                     |
+| ------------------------------------ | ------------------------------------------------------------------------------------------- |
+| `main`                               | Default branch. Pushes publish the public copy (`publish.yml`) and the index (`pages.yml`). |
+| `alpha`, `beta`, `release-candidate` | Copies of `main`; nothing builds from them. Move forward by hand.                           |
+| `script/tidal/lyrics`                | Parked Tidal 1.1.0 work (see §1).                                                           |
+| `docs/post-merge-branch-cleanup`     | Stray; delete it.                                                                           |
+
+Lesson kept from PR #93: never base a PR on a stale branch — a base that predates `.gitleaks.toml` makes
+gitleaks fail on a public token. Details in `memory/branch-topology.md`.
 
 ---
 
 ## 5. Open decisions — need the repo owner
 
-**Resolved on 2026-11-15 (items 1–4):** one PR went to `main` (#113); `alpha`/`beta` were moved level
-with `main` and kept; PR #93 was closed as superseded. Item 5 is still open.
-
-1. **Single working branch.** The requirement is one maintained branch outside `alpha`/`beta`/`main`.
-   This session is required by its harness to push to `claude/branch-merge-gtin-fix-8m2zw2`, so any
-   rename is a follow-up. Needs a name and a policy entry in `CLAUDE.md`.
-2. **PR base.** The working branch is cut from `main`; targeting `alpha` (90 commits behind) makes the
-   PR diff _main's 90 commits plus our work_. Either fast-forward `alpha` to `main` first, or accept
-   the large diff. Owner's call.
-3. **Disposition of `alpha` and `beta`.** Fast-forward, delete, or repurpose. Both are 0 ahead, so
-   nothing is lost either way — but deleting a branch is the owner's decision, not the agent's.
-   Analysis recommends **delete**: they are 2026-06-15 fossils from the split-repo migration, nothing
-   references them, and their only observable effect so far has been to turn PR #93 red.
-4. **Close PR #93 as superseded?** Its content now lives on the working branch (`8b139cd`) with three
-   defects corrected. Retargeting it instead would create the stacked PR the house rules forbid.
-5. **Declare the plugin marketplace?** `.claude/settings.json` enables `dev-team@dev-team`, but with no
-   `extraKnownMarketplaces` entry it is inert on a fresh clone. Adding one makes that repo's code load
-   for everyone who trusts this folder — a trust-boundary expansion, and the source could not be
-   verified from this environment. Needs the owner to confirm the exact repo before it is committed.
-
-6. **Branch naming vs single branch.** `CLAUDE.md` still says script work goes on
-   `script/<slug>` branches, but the new rule puts everything on one working branch. I've
-   written it so the single-branch rule wins while it's in force. Confirm, or say if
-   you'd rather the single branch itself be named/used differently.
-7. **Codex auto-load.** Codex automatically reads a file called `AGENTS.md` in the repo's
-   top folder — not one inside `.OpenAI/`. Want a tiny top-level `AGENTS.md` that just
-   says "read `.OpenAI/AGENTS.md`"? (It would also need removing from the public copy.)
-8. **Device-wide rule.** The AI-tool fallback rule can't be written to your own machines
-   from the cloud. Paste the block in [`global-rules.md`](global-rules.md) into
-   `~/.claude/CLAUDE.md` (and `~/.codex/AGENTS.md`) on each device.
-
-**Recommended branch name:** `dev` — outside the `script/…`, `chore/…`, `docs/…` prefix namespace, which
-`CLAUDE.md` reserves for short-lived single-change branches. Feature branches cut from and PR into `dev`;
-one PR promotes `dev` → `main`, and that merge is what triggers `publish.yml` and `pages.yml`. `dev` must
-be re-synced from `main` after every promotion — staleness is exactly what broke PR #93.
+1. **Declare the plugin marketplace?** `.claude/settings.json` enables `dev-team@dev-team`, but with no
+   `extraKnownMarketplaces` entry it is inert on a fresh clone. Adding one makes that repo's code load for
+   everyone who trusts this folder, and its source could not be verified. Needs the owner to confirm the repo.
+2. **Branch naming vs single branch.** `CLAUDE.md` says script work goes on `script/<slug>` branches, but a
+   newer rule says one working branch and a single PR. In practice the owner has asked for one PR to `main`
+   per batch. Confirm which rule should win going forward.
+3. **Codex auto-load.** Codex reads a top-level `AGENTS.md`, not one inside `.OpenAI/`. Want a tiny
+   top-level `AGENTS.md` pointing there (it would also need stripping from the public copy)?
+4. **Device-wide rule.** Paste [`global-rules.md`](global-rules.md) into `~/.claude/CLAUDE.md` and
+   `~/.codex/AGENTS.md` on each device (cannot be done from the cloud).
+5. **Weak ports:** keep #49 Amazon Music and #53 YouTube Music open, or close them?
 
 ---
 
-## 6. Environment notes for a future session
+## 6. Environment notes
 
-- **`dev-team-plugin` is not reachable from a Claude Code remote session** scoped to `skriptey`.
-  `add_repo` refuses cross-owner adds and an unauthenticated clone of
-  `MWBMPartners/dev-team-plugin` prompts for credentials. The
-  `chore/claude-config-recovery-2026-07-20` branch is exactly the config that enables it
-  (`{"enabledPlugins": {"dev-team@dev-team": true}}`). Merging that branch records the intent; it does
-  not make the plugin available in a remote session.
-- **No API surface.** This repo has no server, no HTTP endpoint and no hosted application —
-  `tools/build-index.mjs` generates a static `site/` that GitHub Pages serves. OpenAPI/Swagger has
-  nothing to describe here.
-- `npm run check` = lint + `prettier --check` + `tools/validate-metadata.mjs`. Run it before proposing
-  any script change. `node_modules/` is not committed; `npm install` first.
+- **`dev-team-plugin` is not reachable from a cloud session** scoped to `skriptey` (cross-owner `add_repo` is
+  refused). `.claude/settings.json` only records the intent.
+- The MWBM intAppsAPI repo (`MWBMPartners/MWBM-intAppsAPI`) **can** be attached read-only with `add_repo`;
+  its OpenAPI file is `web/docs/openapi.json`, update endpoints `GET /v1/updates/{app_slug}/{channel}?version=`.
+- Deezer and Tidal hosts are unreachable from the cloud sandbox, so scripts for them can only be checked offline.
+- **No API in this repo** — static userscripts plus a generated static index; OpenAPI/Swagger does not apply.
+- `npm run check` = lint + `prettier --check` + metadata validation + offline tests (`npm test`). Run it
+  before proposing a script change; `npm install` first.
+- Remote branch deletion and tag pushes are blocked by the sandbox proxy (HTTP 403); branch creation and
+  fast-forward pushes work. External fetches must send a real browser User-Agent (house rule).
 
 ---
 
 ## 7. Verified findings not yet actioned
 
-Ranked proposals for the alpha cycle, each carrying file:line evidence and adversarially spot-checked.
-
-1. ~~**Reset stale `alpha`/`beta` onto `main`; close PR #93 as superseded**~~ — **done 2026-11-15.**
-   PR #93 can no longer be retargeted: merging `5f156fb` now conflicts add/add against `8b139cd`.
-2. **Dead `ontimeout` handlers in all five ports.** Every `GM_xmlhttpRequest` has an `ontimeout:`
-   handler but **no `timeout:` property**, so it can never fire — a stalled request hangs
-   "Looking up…" forever. The only real `timeout:` in each port sits on `GM_notification`
-   (a toast duration). ITAM has 6 further such sites.
-3. **BunkrDL's four injected UIs have no menu toggles** — `setupBunkrAlbum`, `setupBalbumsCards`,
-   `setupAlbumItemButtons`, `setupBunkrFile` all run unconditionally, against the house rule.
-4. **No CI guard on sibling drift.** `normaliseGtin` is byte-identical across six scripts today with
-   nothing keeping it so. A byte-identity assertion in CI is the no-build-step-compatible fix.
-5. **No alpha install channel.** Every `@downloadURL` points at production Pages, and both
-   `pages.yml` and `publish.yml` fire only on push to `main` — nothing built on `alpha` is ever
-   hosted, so testers cannot receive alpha builds.
-
-Also noted 2026-09-23: `npm run check` passes but prints one old warning — an unused
-`clientToken` variable in `scripts/spotify-enhancer/spotify-enhancer.user.js:90`.
-Harmless; tidy it next time that script is touched (needs a `@version` bump).
-
-Also verified: the JSZip `@require` in BunkrDL and MetaIncDL is version-pinned but carries **no SRI
-hash**; `validate-metadata` checks only key _presence_, not the values the house rules promise;
-nothing fails a PR that changes a script without bumping `@version`; `FAQ.md` has sections for only
-4 of 9 scripts; `mb-iswc-seeder` is the only script without the live-updating menu pattern; and
-`ITAMenhancer.user.js` carries one raw NUL byte at line 2716 — a deliberate delimiter, better
-written as the `'\u0000'` escape (it is why `grep` calls the file binary).
-
-**OpenAPI/Swagger: not applicable.** Independently confirmed twice — this repo has zero runtime
-dependencies, no server code, and the generated index contains no `<script>` tag. There is no API
-surface to describe, so a spec or a bundled Swagger UI would document something that does not exist.
+1. **Dead `ontimeout` handlers** remain in Qobuz, Spotify, Discogs and ITAM (`GM_xmlhttpRequest` with an
+   `ontimeout` but no `timeout:`, so a stalled request hangs "Looking up…" forever). Fixed in Deezer;
+   fixed for Tidal on its parked branch. Use the `gmRequest` helper in `deezer.user.js`.
+2. **BunkrDL's four injected UIs have no menu toggles** (`setupBunkrAlbum`, `setupBalbumsCards`,
+   `setupAlbumItemButtons`, `setupBunkrFile`) — against the house rule.
+3. **No CI guard on sibling drift:** `normaliseGtin` is byte-identical across six scripts with nothing keeping it so.
+4. **No alpha install channel:** every `@downloadURL` points at production Pages and only pushes to `main`
+   publish, so testers cannot receive alpha builds.
+5. Tidy the unused `clientToken` in `spotify-enhancer.user.js:90` next time that script is touched
+   (needs an `@version` bump).
+6. The JSZip `@require` in BunkrDL and MetaIncDL is version-pinned but has no SRI hash; `validate-metadata`
+   checks only that keys exist; nothing fails a PR that edits a script without bumping `@version`;
+   `mb-iswc-seeder` is the only script without the live-updating menu pattern; `ITAMenhancer.user.js` has a
+   raw NUL byte at line 2716 (write it as `'\u0000'`).
+7. Possible bug to check against a real file: ITAM's word-by-word `.lrc` may glue Apple's words together
+   (its TTML parser keeps only text inside word spans). Deezer's writer adds spaces explicitly.

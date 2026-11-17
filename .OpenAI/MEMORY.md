@@ -12,5 +12,6 @@ its result) below.
 
 ## Codex-specific notes
 
-- _None yet._ The first Codex review of the working branch is scheduled — see
-  `../.claude/HANDOFF.md` §1.
+- _No Codex review has run yet._ It is **owed** for PR #113, the Deezer 1.1.0 PR #119 and the parked
+  `script/tidal/lyrics` branch — see `../.claude/HANDOFF.md` §1b. Review the token-capture commit on the
+  Tidal branch (`document-start` fetch/XHR wrappers) and `deezer.user.js` gw-light field filtering first.
