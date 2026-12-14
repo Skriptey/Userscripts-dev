@@ -1,0 +1,106 @@
+# Backport Dependabot SECURITY fixes from main to alpha / beta / release-candidate
+#
+# GitHub only opens Dependabot *security* update PRs against the default branch
+# (main) and offers no setting to change that. Routine version updates already
+# get their own PRs on every channel branch (.github/dependabot.yml), so this
+# workflow handles only the security ones: when a PR labelled `security` (the
+# label Dependabot puts on its security PRs) is merged into main, it
+# cherry-picks the fix onto each channel branch and opens a PR there.
+# Modelled on iHymns' dependabot-security-backport.yml.
+#
+# Run it by hand for any merged PR: Actions -> this workflow -> Run workflow.
+#
+# NEEDS (one-time, in Settings -> Actions -> General): "Allow GitHub Actions
+# to create and approve pull requests". PRs opened by the built-in token do not
+# start other workflows by themselves; close and reopen the PR to run its checks.
+name: Backport security fixes
+
+on:
+  pull_request_target:
+    types: [closed]
+    branches: [main]
+  workflow_dispatch:
+    inputs:
+      pr_number:
+        description: 'Merged PR number on main to backport'
+        required: true
+        type: string
+
+permissions:
+  contents: write
+  pull-requests: write
+  issues: write
+
+jobs:
+  qualify:
+    name: Decide whether to backport
+    runs-on: ubuntu-latest
+    outputs:
+      go: ${{ steps.decide.outputs.go }}
+      pr: ${{ steps.decide.outputs.pr }}
+      sha: ${{ steps.decide.outputs.sha }}
+    steps:
+      - id: decide
+        uses: actions/github-script@v9
+        with:
+          script: |
+            let pr = context.payload.pull_request;
+            if (context.eventName === 'workflow_dispatch') {
+              pr = (await github.rest.pulls.get({
+                owner: context.repo.owner, repo: context.repo.repo,
+                pull_number: Number(context.payload.inputs.pr_number),
+              })).data;
+            }
+            const merged = !!pr.merged_at || pr.merged === true;
+            const labels = (pr.labels || []).map(l => l.name.toLowerCase());
+            const manual = context.eventName === 'workflow_dispatch';
+            const go = merged && (manual || labels.includes('security'));
+            core.info(`PR #${pr.number} merged=${merged} labels=${labels} -> backport=${go}`);
+            core.setOutput('go', go ? 'true' : 'false');
+            core.setOutput('pr', String(pr.number));
+            core.setOutput('sha', pr.merge_commit_sha || '');
+
+  backport:
+    name: Backport to ${{ matrix.target }}
+    needs: qualify
+    if: needs.qualify.outputs.go == 'true' && needs.qualify.outputs.sha != ''
+    runs-on: ubuntu-latest
+    strategy:
+      fail-fast: false
+      matrix:
+        target: [alpha, beta, release-candidate]
+    steps:
+      - uses: actions/checkout@v7
+        with:
+          fetch-depth: 0
+      - name: Cherry-pick onto ${{ matrix.target }}
+        env:
+          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+          TARGET: ${{ matrix.target }}
+          PR: ${{ needs.qualify.outputs.pr }}
+          SHA: ${{ needs.qualify.outputs.sha }}
+        run: |
+          set -euo pipefail
+          git config user.name  "github-actions[bot]"
+          git config user.email "41898282+github-actions[bot]@users.noreply.github.com"
+          if ! git ls-remote --exit-code --heads origin "$TARGET" >/dev/null 2>&1; then
+            echo "::notice::Branch $TARGET does not exist - skipping."; exit 0
+          fi
+          BRANCH="backport/$TARGET/pr-$PR"
+          git switch -c "$BRANCH" "origin/$TARGET"
+          if ! git cherry-pick -x "$SHA"; then
+            # Either the fix is already on this branch (empty pick) or it conflicts.
+            if git diff --cached --quiet && [ -z "$(git diff --name-only --diff-filter=U)" ]; then
+              echo "::notice::Fix already present on $TARGET - nothing to do."; exit 0
+            fi
+            git cherry-pick --abort || true
+            gh issue create \
+              --title "Manual backport needed: PR #$PR to $TARGET (security fix)" \
+              --body "The automatic copy of the security fix from #$PR (commit $SHA) onto $TARGET hit a conflict. Please apply it by hand." || true
+            exit 0
+          fi
+          git push origin "$BRANCH"
+          gh pr create --base "$TARGET" --head "$BRANCH" \
+            --title "chore(security): backport #$PR to $TARGET" \
+            --body "Automatic copy of the security fix merged in #$PR (commit $SHA) onto $TARGET. Opened by dependabot-security-backport.yml." \
+            || echo "::warning::could not open the PR for $TARGET"

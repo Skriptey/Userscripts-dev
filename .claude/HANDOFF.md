@@ -6,7 +6,7 @@
 Companion documents: [`CLAUDE.md`](CLAUDE.md) (binding house rules) and
 [`memory/MEMORY.md`](memory/MEMORY.md) (durable technical facts).
 
-**Last updated: 2026-11-17.** `main` was at `ddd68cb` (PR #119 merged) when this was written.
+**Last updated: 2026-12-14.** `main` was at `ddd68cb` (PR #119 merged) when this was written.
 
 ---
 
@@ -40,6 +40,14 @@ the queue in HANDOFF §1."_
 
 **Done and merged**
 
+- [x] 2026-12-14 security/updates setup (this PR): `dependabot.yml` now has weekly npm + CI-action updates
+      for `main`, `alpha`, `beta`, `release-candidate` (7-day wait, no major bumps, grouped);
+      `dependabot-auto-merge.yml` merges green npm update PRs; `dependabot-security-backport.yml` copies
+      security fixes from `main` to the other three; npm audit / gitleaks / validate / CodeQL triggers
+      cover all four branches. Dependabot PR #123 (cross-spawn security fix) merged; #122 and #124 were
+      asked to rebase and need merging once green. **Owner must do the manual GitHub switches** in
+      [`docs/SECURITY-SETUP.md`](../docs/SECURITY-SETUP.md) (Dependabot alerts/security updates, Actions
+      PR permission, public-repo scanning). Open decision: mirror alpha/beta/rc to the public repo?
 - [x] PR #113 (merge `2c698fe`): branch consolidation, the 3 Dependabot alerts (brace-expansion) plus a
       minimatch warning fixed (`npm audit` 0), new `dependency-audit.yml` (manifest changes + Mondays),
       GTIN clean-up across six scripts (#101), publish guard (#103), actionlint CI (#94), docs (#104).
