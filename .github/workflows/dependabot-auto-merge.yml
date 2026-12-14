@@ -1,0 +1,124 @@
+# Dependabot auto-merge (npm updates only)
+#
+# Squash-merges a Dependabot pull request once EVERY check on it is green, for
+# PRs aimed at any channel branch (main, alpha, beta, release-candidate).
+# Modelled on MWBMPartners/MeedyaDL; see .github/dependabot.yml.
+#
+# WHY `workflow_run`
+#   This repo is on the free plan, so there is no branch protection requiring
+#   checks — a plain `gh pr merge --auto` would merge before CI even starts.
+#   Instead this waits for "Lint & validate" to finish, then waits for every
+#   other check on the PR too, and only then merges. `workflow_run` runs in the
+#   trusted base context and never executes PR code (it only calls the API).
+#
+# WHAT IS NOT AUTO-MERGED
+#   - Anything not authored by Dependabot.
+#   - GitHub Actions bumps (label `github_actions`): they edit workflow files,
+#     which the built-in token is not allowed to merge — and a person should
+#     look at CI changes anyway. Merge those by hand.
+#
+# MERGES MADE WITH THE BUILT-IN TOKEN DO NOT TRIGGER OTHER WORKFLOWS
+#   (GitHub's recursion guard). So after merging into main, this job starts the
+#   publish and Pages workflows explicitly, otherwise the public site would
+#   not update until the next human push.
+name: Dependabot auto-merge
+
+on:
+  workflow_run:
+    workflows: ['Lint & validate']
+    types: [completed]
+
+permissions:
+  contents: write # merge the PR
+  pull-requests: write
+  checks: read
+  actions: write # dispatch publish/pages after a merge into main
+
+concurrency:
+  group: dependabot-automerge-${{ github.event.workflow_run.head_sha }}
+  cancel-in-progress: false
+
+jobs:
+  auto-merge:
+    runs-on: ubuntu-latest
+    timeout-minutes: 30
+    if: >-
+      github.event.workflow_run.event == 'pull_request' &&
+      github.event.workflow_run.conclusion == 'success'
+    steps:
+      - name: Decide eligibility
+        id: gate
+        env:
+          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+          REPO: ${{ github.repository }}
+          HEAD_SHA: ${{ github.event.workflow_run.head_sha }}
+        run: |
+          set -euo pipefail
+          # Find the open PR whose head commit is the one CI just ran on.
+          PR=$(gh api "repos/$REPO/commits/$HEAD_SHA/pulls" --jq '[.[] | select(.state=="open")][0] // empty')
+          if [ -z "$PR" ]; then
+            echo "::notice::No open PR for $HEAD_SHA - nothing to do."
+            echo "proceed=false" >> "$GITHUB_OUTPUT"; exit 0
+          fi
+          NUMBER=$(jq -r .number <<<"$PR")
+          AUTHOR=$(jq -r .user.login <<<"$PR")
+          BASE=$(jq -r .base.ref <<<"$PR")
+          LABELS=$(jq -r '[.labels[].name] | join(",")' <<<"$PR")
+          if [ "$AUTHOR" != "dependabot[bot]" ]; then
+            echo "::notice::PR #$NUMBER is by $AUTHOR, not Dependabot - skipping."
+            echo "proceed=false" >> "$GITHUB_OUTPUT"; exit 0
+          fi
+          case "$BASE" in
+            main|alpha|beta|release-candidate) : ;;
+            *) echo "::notice::PR #$NUMBER targets $BASE - not a channel branch; skipping."
+               echo "proceed=false" >> "$GITHUB_OUTPUT"; exit 0 ;;
+          esac
+          case ",$LABELS," in
+            *,github_actions,*)
+              echo "::notice::PR #$NUMBER changes workflow files - leave for a human to merge."
+              echo "proceed=false" >> "$GITHUB_OUTPUT"; exit 0 ;;
+          esac
+          {
+            echo "proceed=true"
+            echo "number=$NUMBER"
+            echo "base=$BASE"
+          } >> "$GITHUB_OUTPUT"
+
+      - name: Wait for every check, then squash-merge
+        if: steps.gate.outputs.proceed == 'true'
+        env:
+          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+          REPO: ${{ github.repository }}
+          NUMBER: ${{ steps.gate.outputs.number }}
+          HEAD_SHA: ${{ github.event.workflow_run.head_sha }}
+        run: |
+          set -euo pipefail
+          # Poll the check runs on the PR head until none are pending; fail if
+          # any finished badly. (Up to ~20 minutes.)
+          for i in $(seq 1 40); do
+            RUNS=$(gh api "repos/$REPO/commits/$HEAD_SHA/check-runs?per_page=100" \
+              --jq '[.check_runs[] | {s:.status, c:.conclusion}]')
+            PENDING=$(jq '[.[] | select(.s != "completed")] | length' <<<"$RUNS")
+            BAD=$(jq '[.[] | select(.s == "completed" and (.c != "success" and .c != "skipped" and .c != "neutral"))] | length' <<<"$RUNS")
+            if [ "$BAD" -gt 0 ]; then
+              echo "::warning::A check failed on PR #$NUMBER - not merging."; exit 0
+            fi
+            if [ "$PENDING" -eq 0 ]; then break; fi
+            sleep 30
+          done
+          if [ "$PENDING" -ne 0 ]; then
+            echo "::warning::Checks still running after 20 min - not merging PR #$NUMBER."; exit 0
+          fi
+          # sha= makes GitHub refuse the merge if Dependabot pushed since.
+          gh api -X PUT "repos/$REPO/pulls/$NUMBER/merge" \
+            -f merge_method=squash -f sha="$HEAD_SHA"
+          echo "Merged PR #$NUMBER."
+
+      - name: Start publish + Pages after a merge into main
+        if: steps.gate.outputs.proceed == 'true' && steps.gate.outputs.base == 'main'
+        env:
+          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+          REPO: ${{ github.repository }}
+        run: |
+          gh workflow run publish.yml --repo "$REPO" --ref main || echo "::warning::could not dispatch publish.yml"
+          gh workflow run pages.yml --repo "$REPO" --ref main || echo "::warning::could not dispatch pages.yml (needs workflow_dispatch)"
