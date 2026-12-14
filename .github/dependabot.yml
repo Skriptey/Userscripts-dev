@@ -28,6 +28,8 @@ version: 2
 
 multi-ecosystem-groups:
   main-updates:
+    target-branch: main
+    open-pull-requests-limit: 5
     schedule:
       interval: weekly
       day: monday
@@ -36,6 +38,8 @@ multi-ecosystem-groups:
       prefix: 'chore(deps)'
 
   alpha-updates:
+    target-branch: alpha
+    open-pull-requests-limit: 5
     schedule:
       interval: weekly
       day: monday
@@ -44,6 +48,8 @@ multi-ecosystem-groups:
       prefix: 'chore(deps)'
 
   beta-updates:
+    target-branch: beta
+    open-pull-requests-limit: 5
     schedule:
       interval: weekly
       day: monday
@@ -52,6 +58,8 @@ multi-ecosystem-groups:
       prefix: 'chore(deps)'
 
   release-candidate-updates:
+    target-branch: release-candidate
+    open-pull-requests-limit: 5
     schedule:
       interval: weekly
       day: monday
@@ -63,10 +71,8 @@ updates:
   # ---- main -------------------------------------------------------------
   - package-ecosystem: npm
     directory: /
-    target-branch: main
     patterns: ['*']
     multi-ecosystem-group: main-updates
-    open-pull-requests-limit: 5
     cooldown:
       default-days: 7
     ignore:
@@ -75,20 +81,16 @@ updates:
 
   - package-ecosystem: github-actions
     directory: /
-    target-branch: main
     patterns: ['*']
     multi-ecosystem-group: main-updates
-    open-pull-requests-limit: 5
     cooldown:
       default-days: 7
 
   # ---- alpha -------------------------------------------------------------
   - package-ecosystem: npm
     directory: /
-    target-branch: alpha
     patterns: ['*']
     multi-ecosystem-group: alpha-updates
-    open-pull-requests-limit: 5
     cooldown:
       default-days: 7
     ignore:
@@ -97,20 +99,16 @@ updates:
 
   - package-ecosystem: github-actions
     directory: /
-    target-branch: alpha
     patterns: ['*']
     multi-ecosystem-group: alpha-updates
-    open-pull-requests-limit: 5
     cooldown:
       default-days: 7
 
   # ---- beta -------------------------------------------------------------
   - package-ecosystem: npm
     directory: /
-    target-branch: beta
     patterns: ['*']
     multi-ecosystem-group: beta-updates
-    open-pull-requests-limit: 5
     cooldown:
       default-days: 7
     ignore:
@@ -119,20 +117,16 @@ updates:
 
   - package-ecosystem: github-actions
     directory: /
-    target-branch: beta
     patterns: ['*']
     multi-ecosystem-group: beta-updates
-    open-pull-requests-limit: 5
     cooldown:
       default-days: 7
 
   # ---- release-candidate -------------------------------------------------------------
   - package-ecosystem: npm
     directory: /
-    target-branch: release-candidate
     patterns: ['*']
     multi-ecosystem-group: release-candidate-updates
-    open-pull-requests-limit: 5
     cooldown:
       default-days: 7
     ignore:
@@ -141,9 +135,7 @@ updates:
 
   - package-ecosystem: github-actions
     directory: /
-    target-branch: release-candidate
     patterns: ['*']
     multi-ecosystem-group: release-candidate-updates
-    open-pull-requests-limit: 5
     cooldown:
       default-days: 7
