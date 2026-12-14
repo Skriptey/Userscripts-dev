@@ -82,6 +82,7 @@ jobs:
             echo "proceed=true"
             echo "number=$NUMBER"
             echo "base=$BASE"
+            echo "labels=$LABELS"
           } >> "$GITHUB_OUTPUT"
 
       - name: Wait for every check, then squash-merge
@@ -114,11 +115,20 @@ jobs:
             -f merge_method=squash -f sha="$HEAD_SHA"
           echo "Merged PR #$NUMBER."
 
-      - name: Start publish + Pages after a merge into main
+      - name: Start publish, Pages and security backport after a merge into main
         if: steps.gate.outputs.proceed == 'true' && steps.gate.outputs.base == 'main'
         env:
           GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
           REPO: ${{ github.repository }}
+          NUMBER: ${{ steps.gate.outputs.number }}
+          LABELS: ${{ steps.gate.outputs.labels }}
         run: |
+          # A security fix also has to reach alpha/beta/release-candidate; the
+          # backport workflow normally starts on a push, which a token merge
+          # does not cause, so start it explicitly.
+          case ",$LABELS," in
+            *,security,*) gh workflow run dependabot-security-backport.yml --repo "$REPO" --ref main -f pr_number="$NUMBER" \
+              || echo "::warning::could not dispatch the backport workflow" ;;
+          esac
           gh workflow run publish.yml --repo "$REPO" --ref main || echo "::warning::could not dispatch publish.yml"
           gh workflow run pages.yml --repo "$REPO" --ref main || echo "::warning::could not dispatch pages.yml (needs workflow_dispatch)"
