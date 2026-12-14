@@ -1,0 +1,30 @@
+name: Dependency review
+
+# Blocks a pull request that ADDS a dependency with a known vulnerability
+# (moderate or higher). Needs GitHub Advanced Security on a private repo, so it
+# is advisory (continue-on-error) — it cannot turn CI red when the Advanced
+# Security trial ends or while it is not yet switched on. Always works on the
+# public mirror. Complements `npm audit` (dependency-audit.yml), which checks
+# the whole tree rather than only what a PR changes.
+
+on:
+  pull_request:
+    paths:
+      - 'package.json'
+      - 'package-lock.json'
+      - '.github/workflows/**'
+
+permissions:
+  contents: read
+  pull-requests: read
+
+jobs:
+  review:
+    name: Dependency review
+    runs-on: ubuntu-latest
+    continue-on-error: true
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7
+      - uses: actions/dependency-review-action@bbc44d14a204704ccc493733616cd1e93a0321ec # v5.0.1
+        with:
+          fail-on-severity: moderate
