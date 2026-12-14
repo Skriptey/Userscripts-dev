@@ -32,3 +32,7 @@ including keeping `HANDOFF.md` up to the minute.
   ships exactly as written.
 - Checks: `npm install` once, then `npm run check` (lint + format + metadata).
 - No API, so no OpenAPI/Swagger docs apply.
+
+## Dependency-update PRs
+
+One PR per target branch for all dependency updates (all ecosystems, security fixes included) to avoid merge races. Full rule: `.claude/CLAUDE.md` ("one dependency-update PR per target branch") and `.claude/global-rules.md`.

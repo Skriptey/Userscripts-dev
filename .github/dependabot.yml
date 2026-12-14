@@ -6,9 +6,10 @@
 # .github/workflows/dependabot-auto-merge.yml.
 #
 # TWO SEPARATE SYSTEMS (only the first is configured in this file):
-#   1. VERSION updates (below): weekly, grouped PRs. Each entry has a
-#      `target-branch`, so main, alpha, beta and release-candidate each get
-#      their own PRs.
+#   1. VERSION updates (below): weekly. Standing rule: ONE PR per target branch.
+#      Each branch has a `multi-ecosystem-group` that gathers npm AND
+#      GitHub-Actions updates into a single PR, so two PRs never race to edit
+#      the same files. main, alpha, beta and release-candidate each get one.
 #   2. SECURITY updates (switched on in repo Settings, NOT here): GitHub only
 #      ever opens these against the DEFAULT branch (main) and ignores
 #      `target-branch`. .github/workflows/dependabot-security-backport.yml
@@ -25,159 +26,124 @@
 # =============================================================================
 version: 2
 
+multi-ecosystem-groups:
+  main-updates:
+    schedule:
+      interval: weekly
+      day: monday
+    labels: [dependencies]
+    commit-message:
+      prefix: 'chore(deps)'
+
+  alpha-updates:
+    schedule:
+      interval: weekly
+      day: monday
+    labels: [dependencies]
+    commit-message:
+      prefix: 'chore(deps)'
+
+  beta-updates:
+    schedule:
+      interval: weekly
+      day: monday
+    labels: [dependencies]
+    commit-message:
+      prefix: 'chore(deps)'
+
+  release-candidate-updates:
+    schedule:
+      interval: weekly
+      day: monday
+    labels: [dependencies]
+    commit-message:
+      prefix: 'chore(deps)'
+
 updates:
   # ---- main -------------------------------------------------------------
   - package-ecosystem: npm
     directory: /
     target-branch: main
-    schedule:
-      interval: weekly
-      day: monday
+    patterns: ['*']
+    multi-ecosystem-group: main-updates
     open-pull-requests-limit: 5
     cooldown:
       default-days: 7
-    labels: [dependencies, javascript]
-    commit-message:
-      prefix: 'chore(deps)'
-      prefix-development: 'chore(deps-dev)'
     ignore:
       - dependency-name: '*'
         update-types: ['version-update:semver-major']
-    groups:
-      npm-minor-patch:
-        applies-to: version-updates
-        update-types: [minor, patch]
 
   - package-ecosystem: github-actions
     directory: /
     target-branch: main
-    schedule:
-      interval: weekly
-      day: monday
+    patterns: ['*']
+    multi-ecosystem-group: main-updates
     open-pull-requests-limit: 5
     cooldown:
       default-days: 7
-    labels: [dependencies, github_actions]
-    commit-message:
-      prefix: 'chore(ci)'
-    groups:
-      github-actions:
-        applies-to: version-updates
-        patterns: ['*']
 
   # ---- alpha -------------------------------------------------------------
   - package-ecosystem: npm
     directory: /
     target-branch: alpha
-    schedule:
-      interval: weekly
-      day: monday
+    patterns: ['*']
+    multi-ecosystem-group: alpha-updates
     open-pull-requests-limit: 5
     cooldown:
       default-days: 7
-    labels: [dependencies, javascript]
-    commit-message:
-      prefix: 'chore(deps)'
-      prefix-development: 'chore(deps-dev)'
     ignore:
       - dependency-name: '*'
         update-types: ['version-update:semver-major']
-    groups:
-      npm-minor-patch:
-        applies-to: version-updates
-        update-types: [minor, patch]
 
   - package-ecosystem: github-actions
     directory: /
     target-branch: alpha
-    schedule:
-      interval: weekly
-      day: monday
+    patterns: ['*']
+    multi-ecosystem-group: alpha-updates
     open-pull-requests-limit: 5
     cooldown:
       default-days: 7
-    labels: [dependencies, github_actions]
-    commit-message:
-      prefix: 'chore(ci)'
-    groups:
-      github-actions:
-        applies-to: version-updates
-        patterns: ['*']
 
   # ---- beta -------------------------------------------------------------
   - package-ecosystem: npm
     directory: /
     target-branch: beta
-    schedule:
-      interval: weekly
-      day: monday
+    patterns: ['*']
+    multi-ecosystem-group: beta-updates
     open-pull-requests-limit: 5
     cooldown:
       default-days: 7
-    labels: [dependencies, javascript]
-    commit-message:
-      prefix: 'chore(deps)'
-      prefix-development: 'chore(deps-dev)'
     ignore:
       - dependency-name: '*'
         update-types: ['version-update:semver-major']
-    groups:
-      npm-minor-patch:
-        applies-to: version-updates
-        update-types: [minor, patch]
 
   - package-ecosystem: github-actions
     directory: /
     target-branch: beta
-    schedule:
-      interval: weekly
-      day: monday
+    patterns: ['*']
+    multi-ecosystem-group: beta-updates
     open-pull-requests-limit: 5
     cooldown:
       default-days: 7
-    labels: [dependencies, github_actions]
-    commit-message:
-      prefix: 'chore(ci)'
-    groups:
-      github-actions:
-        applies-to: version-updates
-        patterns: ['*']
 
   # ---- release-candidate -------------------------------------------------------------
   - package-ecosystem: npm
     directory: /
     target-branch: release-candidate
-    schedule:
-      interval: weekly
-      day: monday
+    patterns: ['*']
+    multi-ecosystem-group: release-candidate-updates
     open-pull-requests-limit: 5
     cooldown:
       default-days: 7
-    labels: [dependencies, javascript]
-    commit-message:
-      prefix: 'chore(deps)'
-      prefix-development: 'chore(deps-dev)'
     ignore:
       - dependency-name: '*'
         update-types: ['version-update:semver-major']
-    groups:
-      npm-minor-patch:
-        applies-to: version-updates
-        update-types: [minor, patch]
 
   - package-ecosystem: github-actions
     directory: /
     target-branch: release-candidate
-    schedule:
-      interval: weekly
-      day: monday
+    patterns: ['*']
+    multi-ecosystem-group: release-candidate-updates
     open-pull-requests-limit: 5
     cooldown:
       default-days: 7
-    labels: [dependencies, github_actions]
-    commit-message:
-      prefix: 'chore(ci)'
-    groups:
-      github-actions:
-        applies-to: version-updates
-        patterns: ['*']

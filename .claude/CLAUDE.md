@@ -372,3 +372,21 @@ but don't replace that full review.
 The device-wide version of this rule is kept in
 [`global-rules.md`](global-rules.md) for pasting into each AI tool's personal
 settings on every machine the owner uses.
+
+## ⭐ Standing rule — one dependency-update PR per target branch (no merge races)
+
+When Dependabot or any GitHub security/update tool proposes dependency updates,
+**all updates aimed at the same branch must arrive in a single PR** — across every
+ecosystem (npm, GitHub Actions, …) and including security fixes where the tool
+allows grouping. Several PRs against the same branch edit the same lockfiles and
+race on merge order, so the second one conflicts or must be rebased.
+
+- `.github/dependabot.yml` therefore uses **multi-ecosystem groups**: one group per
+  target branch (`main`, `alpha`, `beta`, `release-candidate`) that holds every
+  ecosystem's updates.
+- Keep **"Grouped security updates"** switched on in repo settings
+  (see `docs/SECURITY-SETUP.md`) so security fixes also arrive as one PR.
+- If a bot nonetheless opens several PRs for one branch, merge or close them one
+  at a time (merge one, let the others rebase) — don't merge several at once.
+- Never add an ecosystem or entry to `dependabot.yml` without putting it in that
+  branch's group. Device-wide version of this rule: `global-rules.md`.

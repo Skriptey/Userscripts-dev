@@ -24,3 +24,4 @@ secrets** (tokens, keys, passwords) as a matter of hygiene.
 - [Deezer/Tidal lyrics](deezer-tidal-lyrics.md) — research, endpoints, owner decisions, Opus security-review findings and status: Deezer 1.1.0 merged (PR #119), Tidal 1.1.0 parked on `script/tidal/lyrics` (#117); never run against live services; read before touching lyrics, gw-light or Tidal token capture
 - [MWBM intAppsAPI update checker](mwbm-intappsapi-update-checker.md) — API shape, public-key problem, owner decisions (keyless endpoint, one shared app, update-check only), blocked on an API-repo change; read before building #114
 - [Security & update automation](security-automation.md) — Dependabot on 4 branches, auto-merge, backport; manual switches in docs/SECURITY-SETUP.md
+- [One dependency PR per branch](one-dependency-pr-per-branch.md) — owner rule: group all dependency updates per target branch

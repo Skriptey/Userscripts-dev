@@ -13,9 +13,10 @@
 #
 # WHAT IS NOT AUTO-MERGED
 #   - Anything not authored by Dependabot.
-#   - GitHub Actions bumps (label `github_actions`): they edit workflow files,
-#     which the built-in token is not allowed to merge — and a person should
-#     look at CI changes anyway. Merge those by hand.
+#   - Any PR that changes a file under .github/workflows/ (the grouped weekly PR
+#     includes CI-action bumps): the built-in token is not allowed to merge
+#     workflow-file changes, and a person should look at CI changes anyway.
+#     Merge those by hand. Npm-only PRs merge automatically.
 #
 # MERGES MADE WITH THE BUILT-IN TOKEN DO NOT TRIGGER OTHER WORKFLOWS
 #   (GitHub's recursion guard). So after merging into main, this job starts the
@@ -73,11 +74,12 @@ jobs:
             *) echo "::notice::PR #$NUMBER targets $BASE - not a channel branch; skipping."
                echo "proceed=false" >> "$GITHUB_OUTPUT"; exit 0 ;;
           esac
-          case ",$LABELS," in
-            *,github_actions,*)
-              echo "::notice::PR #$NUMBER changes workflow files - leave for a human to merge."
-              echo "proceed=false" >> "$GITHUB_OUTPUT"; exit 0 ;;
-          esac
+          # The grouped PR may include CI-action bumps. The built-in token cannot
+          # merge workflow-file changes, and a person should look at those anyway.
+          if gh api "repos/$REPO/pulls/$NUMBER/files" --paginate --jq '.[].filename' | grep -q '^\.github/workflows/'; then
+            echo "::notice::PR #$NUMBER changes workflow files - leave for a human to merge."
+            echo "proceed=false" >> "$GITHUB_OUTPUT"; exit 0
+          fi
           {
             echo "proceed=true"
             echo "number=$NUMBER"
