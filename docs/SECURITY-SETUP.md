@@ -42,6 +42,13 @@ Things to know:
   analysis only, no Dependabot). This repo covers everything those do, plus
   `npm audit` and `gitleaks`.
 
+- **One update PR per branch (standing rule).** `dependabot.yml` uses
+  _multi-ecosystem groups_: for each branch, npm and CI-action updates arrive
+  together in a single PR, so PRs never race each other. Turn on **Grouped
+  security updates** (section 2) so security fixes are grouped too. Because the
+  weekly PR can include CI-action bumps, it is merged by hand when it touches
+  workflow files; npm-only PRs still auto-merge.
+
 ## 2. Manual steps — private repo `Skriptey/Userscripts-dev`
 
 The cloud session this was built in is not allowed to change these settings
